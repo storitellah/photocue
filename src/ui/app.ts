@@ -1,729 +1,631 @@
-/**
- * Application controller.
- *
- * Owns view routing and event wiring. Rendering is delegated to the pure
- * component functions; persistence to the managers. The controller never talks
- * to IndexedDB or localStorage directly — it goes through the storage/managers
- * layer so the data rules (sanitisation, migrations, freshness) stay in one
- * place.
- */
+import { ASSIGNMENTS, RULES } from '../library/assignments';
+import { CITIES, clock, lightNow, lightText, locate, phaseAt, startSettings, sunDay } from '../library/light';
+import { askNote, needsLight, pick } from '../library/pick';
+import { PLACES, ROLES, TIMES, placeLabel, roleLabel, timeLabel, type Assignment, type Minutes, type Place, type Role } from '../library/types';
+import type { Job, Prefs, Story } from '../types';
+import { APP_VERSION } from '../version';
+import { allJobs, allStories, deleteJob, deleteStory, dropPhoto, getJob, getPhoto, getStory, jobsIn, putJob, putStory, wipe } from '../store/db';
+import { prefs, read, setPrefs, write } from '../store/prefs';
+import { activeJob, finishJob, jobFrom, minutesLeft, newStory, startJob } from '../store/work';
+import { sanitizeMultiline, sanitizeText } from '../util/sanitize';
+import { applyUpdate, canInstall, install } from '../pwa/pwa';
+import { $, $$, ask, askText, giveFile, h, share, slug, toast } from './dom';
+import { APERTURE, ICON, MARK } from './icons';
 
-import type { Mode, PlaceType, Prompt, PromptStatus, Story } from '../types';
-import { generatePrompt } from '../engine';
-import { MODES, MODE_DESCRIPTION } from '../data/modes';
-import { addHistory, getRecentHistory } from '../storage/db';
-import { getPreferences, savePreferences, clearLocationData } from '../storage/preferences';
-import { getInstallationSeed } from '../storage/seed';
-import { clearAllData } from '../storage/db';
-import {
-  listStories,
-  newStory,
-  saveStory,
-  savePromptToStory,
-  setPromptStatus,
-  setPromptNote,
-  reorderPrompts,
-  removePrompt,
-  removeStory,
-  modeForStage,
-} from '../managers/story';
-import { requestApproxLocation, LOCATION_CONSENT } from '../managers/location';
-import { createBackup, inspectBackup, applyBackup } from '../managers/backup';
-import { storyToText, storyToMarkdown } from '../export/text';
-import { exportStoryPdf } from '../export/pdf';
-import { promptToImage } from '../export/image';
-import { download } from '../util/download';
-import { escapeHtml, sanitizeText } from '../util/sanitize';
-import { announce, on, prefersReducedMotion, qs, qsa } from './dom';
-import {
-  header,
-  nav,
-  dial,
-  modeSelect,
-  placeTypeSelect,
-  contextTags,
-  promptCard,
-  storyPath,
-  emptyState,
-} from './components';
-import { renderSettings, bindSettings } from './settings-view';
-import { renderWorkshop, bindWorkshop } from './workshop-view';
-import { canInstall, promptInstall, applyUpdate } from '../pwa/register';
-import { t } from '../i18n';
+const ROOM = PLACES.filter((p) => p.indoors).map((p) => p.id);
+const byId = (id: string) => ASSIGNMENTS.find((x) => x.id === id);
 
-type View = 'spin' | 'stories' | 'saved' | 'settings' | 'workshop';
-
-const LAST_PROMPT_KEY = 'pc-last-prompt';
-const SESSION_KEY = 'pc-session';
-const SPIN_KEY = 'pc-spins';
-const ACTIVE_STORY_KEY = 'pc-active-story';
+interface Gap { storyId: string; role: Role }
+interface Person { name: string; id: string }
+interface Group { names: string; place: Place; minutes: Minutes; who: Prefs['who']; people: Person[] }
 
 export class App {
-  private root: HTMLElement;
-  private view: View = 'spin';
-  private current?: Prompt;
-  private session = 0;
-  private spins = 0;
-  private updateReady = false;
+  private urls = new Map<string, string>();
+  private tick = 0;
+  private turns = 0;
+  private spinning = false;
+  private updating = false;
+  private drawn = 0;
 
-  constructor(root: HTMLElement) {
-    this.root = root;
-    this.session = this.bumpSession();
-    this.spins = Number(sessionStorage.getItem(SPIN_KEY) || 0);
-    this.restoreLastPrompt();
-    window.addEventListener('hashchange', () => this.syncFromHash());
-    window.addEventListener('keydown', (e) => this.onGlobalKey(e));
-    this.syncFromHash(false);
-  }
-
-  // ---- lifecycle ----------------------------------------------------------
-
-  private bumpSession(): number {
-    const n = Number(localStorage.getItem(SESSION_KEY) || 0) + 1;
-    try {
-      localStorage.setItem(SESSION_KEY, String(n));
-    } catch {
-      /* ignore */
-    }
-    return n;
-  }
-
-  private restoreLastPrompt(): void {
-    try {
-      const raw = sessionStorage.getItem(LAST_PROMPT_KEY);
-      if (raw) this.current = JSON.parse(raw) as Prompt;
-    } catch {
-      /* ignore */
-    }
-  }
-
-  private syncFromHash(render = true): void {
-    const hash = location.hash.replace(/^#\/?/, '');
-    const v = (['spin', 'stories', 'saved', 'settings', 'workshop'].includes(hash) ? hash : 'spin') as View;
-    this.view = v;
-    if (render) this.render();
-    else this.render();
-  }
-
-  navigate(view: View): void {
-    if (location.hash !== `#/${view}`) {
-      location.hash = `#/${view}`;
-    } else {
-      this.view = view;
-      this.render();
-    }
-  }
-
-  notifyUpdate(): void {
-    this.updateReady = true;
-    this.render();
-  }
-
-  refreshInstallButton(): void {
-    const btn = qs<HTMLButtonElement>('#install-button');
-    if (btn) btn.hidden = !canInstall();
-  }
-
-  // ---- rendering ----------------------------------------------------------
-
-  private shell(content: string): void {
-    const s = t();
-    this.root.innerHTML = `
-      ${this.updateReady ? `<div class="update-banner" role="status"><span>${escapeHtml(s.install.update)}</span><button id="update-apply" class="btn-secondary">${escapeHtml(s.install.updateAction)}</button></div>` : ''}
-      ${header()}
-      <main id="main" class="view view-${this.view}" tabindex="-1">${content}</main>
-      ${nav(this.view)}
-      <div class="sr-only" aria-live="polite" id="announce"></div>
-      <dialog id="modal" class="modal"></dialog>`;
-
-    qsa<HTMLButtonElement>('[data-view]').forEach((b) =>
-      on(b, 'click', () => this.navigate(b.dataset.view as View)),
-    );
-    on(qs('#install-button'), 'click', async () => {
-      await promptInstall();
-      this.refreshInstallButton();
+  constructor(private root: HTMLElement) {
+    root.innerHTML = `<div id="update" hidden></div>
+      <header class="top"><a class="name" href="#/">${MARK}<span>PhotoCue</span></a>
+        <nav aria-label="Main"><a href="#/stories" data-nav="stories">Stories</a><a href="#/group" data-nav="group">Group</a><a href="#/settings" data-nav="settings" class="gear" aria-label="Settings">${ICON.gear}</a></nav></header>
+      <main id="main" tabindex="-1"></main><div id="toast" role="status"></div>`;
+    root.addEventListener('click', (e) => void this.click(e));
+    root.addEventListener('change', (e) => void this.change(e));
+    addEventListener('hashchange', () => void this.draw(true));
+    addEventListener('keydown', (e) => {
+      if (e.code !== 'Space' || this.route()[0] !== '' || (e.target as HTMLElement).closest('a,button,input,select,textarea,summary,dialog')) return;
+      e.preventDefault();
+      this.another();
     });
-    on(qs('#update-apply'), 'click', () => applyUpdate());
-    this.refreshInstallButton();
+    this.look();
+    void this.draw();
   }
 
-  private render(): void {
-    switch (this.view) {
-      case 'stories':
-        return void this.renderStories(false);
-      case 'saved':
-        return void this.renderStories(true);
-      case 'settings':
-        return this.renderSettingsView();
-      case 'workshop':
-        return this.renderWorkshopView();
-      default:
-        return this.renderSpin();
-    }
+  /** Called when a new version has been downloaded. */
+  updateReady(): void {
+    this.updating = true;
+    const u = $('#update')!;
+    u.hidden = false;
+    u.innerHTML = `A new version is ready. <button data-do="update">Update now</button>`;
   }
 
-  // ---- spin view ----------------------------------------------------------
-
-  private renderSpin(): void {
-    const prefs = getPreferences();
-    const s = t();
-    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    this.shell(`
-      <section class="intro">
-        <p class="eyebrow">${escapeHtml(s.spin.eyebrow)}</p>
-        <h1 class="display">${escapeHtml(s.spin.headingA)}<br><em>${escapeHtml(s.spin.headingB)}</em></h1>
-        <p class="lede">${escapeHtml(s.spin.intro)}</p>
-      </section>
-      ${offline ? `<p class="offline-note" role="status">${escapeHtml(s.spin.offline)}</p>` : ''}
-      <section class="controls" aria-label="Prompt controls">
-        <label class="field-label" for="location">${escapeHtml(s.spin.enterPlace)}</label>
-        <div class="location-row">
-          <input id="location" class="field-input" type="text" inputmode="text" autocomplete="off"
-            value="${escapeHtml(prefs.location)}" placeholder="${escapeHtml(s.spin.placePlaceholder)}" maxlength="120">
-          <button id="locate" class="icon-button" aria-label="${escapeHtml(s.spin.useLocation)}" title="${escapeHtml(s.spin.useLocation)}">
-            <span aria-hidden="true">⌖</span>
-          </button>
-        </div>
-        <div class="control-grid">
-          <div>${modeSelect(prefs.mode)}</div>
-          <div>${placeTypeSelect(prefs.placeType)}</div>
-        </div>
-        <details class="theme-details"><summary>${escapeHtml(s.spin.themeTags)}</summary>${contextTags(prefs.contextTags)}</details>
-      </section>
-      ${dial()}
-      <div id="prompt-slot" aria-live="polite">${this.current ? promptCard(this.current, { showEthics: prefs.ethicsReminders }) : ''}</div>
-      <section class="landing">
-        <div class="feature-grid">
-          <article><span class="feat-num">01</span><h3>Made for the field</h3><p>Fast, focused prompts built for careful observation, fully offline.</p></article>
-          <article><span class="feat-num">02</span><h3>Shape a full story</h3><p>A flexible path from opening image to closing frame.</p></article>
-          <article><span class="feat-num">03</span><h3>Private by default</h3><p>No account. Your stories and notes stay on this device.</p></article>
-        </div>
-        <footer class="site-footer">
-          <p class="privacy-note">Your stories, notes, locations, and prompt history stay on this device. No account, no advertising, no trackers.</p>
-          <p><a href="https://github.com/storitellah/photocue" rel="noopener">Open source on GitHub</a> · <a href="#/settings">Privacy &amp; data controls</a></p>
-          <p class="attribution">PhotoCue by Storitellah — designed for documentary photographers and visual storytellers.</p>
-        </footer>
-      </section>`);
-
-    this.bindSpin();
-    if (this.current) this.bindCard();
-  }
-
-  private bindSpin(): void {
-    on(qs('#spin-button'), 'click', () => this.spin());
-    on(qs('#dial'), 'click', () => this.spin());
-    // Swipe on the dial also spins.
-    const dialEl = qs('#dial');
-    if (dialEl) {
-      let startX = 0;
-      on(dialEl, 'pointerdown', (e) => (startX = (e as PointerEvent).clientX));
-      on(dialEl, 'pointerup', (e) => {
-        if (Math.abs((e as PointerEvent).clientX - startX) > 24) this.spin();
-      });
-    }
-
-    const modeEl = qs<HTMLSelectElement>('#mode');
-    on(modeEl, 'change', () => {
-      const mode = modeEl!.value as Mode;
-      savePreferences({ mode });
-      const help = qs('#mode-help');
-      if (help) help.textContent = MODE_DESCRIPTION[mode];
-    });
-    on(qs<HTMLSelectElement>('#place-type'), 'change', (e) =>
-      savePreferences({ placeType: (e.target as HTMLSelectElement).value as PlaceType | '' }),
-    );
-    on(qs<HTMLInputElement>('#location'), 'change', (e) =>
-      savePreferences({ location: sanitizeText((e.target as HTMLInputElement).value) }),
-    );
-    qsa<HTMLInputElement>('input[name="tag"]').forEach((cb) =>
-      on(cb, 'change', () => {
-        const tags = qsa<HTMLInputElement>('input[name="tag"]:checked').map((x) => x.value);
-        savePreferences({ contextTags: tags });
-      }),
-    );
-    on(qs('#locate'), 'click', () => this.useLocation());
-  }
-
-  private async useLocation(): Promise<void> {
-    if (!confirm(LOCATION_CONSENT)) return;
-    const result = await requestApproxLocation();
-    if (result.ok && result.label) {
-      const input = qs<HTMLInputElement>('#location');
-      if (input) input.value = result.label;
-      savePreferences({ location: result.label });
-      announce('Approximate location set.');
-    } else {
-      announce(result.reason || 'Location unavailable.');
-      alert(result.reason || 'Location unavailable.');
-    }
-  }
-
-  private async spin(): Promise<void> {
-    const prefs = getPreferences();
-    const location = sanitizeText((qs<HTMLInputElement>('#location')?.value ?? prefs.location) || '');
-    const mode = (qs<HTMLSelectElement>('#mode')?.value as Mode) || prefs.mode;
-    const placeType = (qs<HTMLSelectElement>('#place-type')?.value as PlaceType | '') || prefs.placeType;
-    const tags = qsa<HTMLInputElement>('input[name="tag"]:checked').map((x) => x.value);
-    savePreferences({ location, mode, placeType, contextTags: tags });
-
-    this.spins++;
-    sessionStorage.setItem(SPIN_KEY, String(this.spins));
-
-    const recent = await getRecentHistory(100);
-    const prompt = generatePrompt({
-      seed: getInstallationSeed(),
-      mode,
-      session: this.session,
-      spin: this.spins,
-      location: location || undefined,
-      placeType: placeType || undefined,
-      contextTags: tags,
-      recent,
-    });
-    this.current = prompt;
-    try {
-      sessionStorage.setItem(LAST_PROMPT_KEY, JSON.stringify(prompt));
-    } catch {
-      /* ignore quota */
-    }
-    await addHistory(prompt);
-
-    // Guard against the rare case where the document is gone by the time this
-    // async continuation resumes (e.g. a torn-down test environment). In a real
-    // browser `document` always exists, so this is a no-op in production.
-    if (typeof document === 'undefined') return;
-
-    // Render the card immediately — never wait on animation.
-    const slot = qs('#prompt-slot');
-    if (slot) slot.innerHTML = promptCard(prompt, { showEthics: prefs.ethicsReminders });
-    this.bindCard();
-
-    // Motion is decorative and optional.
-    const dialEl = qs('.dial');
-    if (dialEl && !prefersReducedMotion(prefs.reducedMotion)) {
-      dialEl.classList.remove('spinning');
-      void (dialEl as HTMLElement).offsetWidth; // reflow to restart animation
-      dialEl.classList.add('spinning');
-    }
-    this.haptic();
-    announce(`New prompt: ${prompt.title}. ${prompt.assignment}`);
-    const card = qs<HTMLElement>('.prompt-card');
-    card?.focus({ preventScroll: true });
-    if (typeof card?.scrollIntoView === 'function') {
-      card.scrollIntoView({ behavior: prefersReducedMotion(prefs.reducedMotion) ? 'auto' : 'smooth', block: 'nearest' });
-    }
-  }
-
-  private async haptic(): Promise<void> {
-    try {
-      const { Haptics, ImpactStyle } = await import('@capacitor/haptics');
-      await Haptics.impact({ style: ImpactStyle.Light });
-    } catch {
-      // Fall back to the Vibration API on supporting browsers.
-      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) navigator.vibrate?.(8);
-    }
-  }
-
-  private bindCard(): void {
-    on(qs('#card-again'), 'click', () => this.spin());
-    on(qs('#card-save'), 'click', () => this.saveCurrent());
-    on(qs('#card-copy'), 'click', () => this.copyCurrent());
-    on(qs('#card-share'), 'click', () => this.shareCurrent());
-  }
-
-  private async saveCurrent(): Promise<void> {
-    if (!this.current) return;
-    const prefs = getPreferences();
-    let activeId = localStorage.getItem(ACTIVE_STORY_KEY) || '';
-    const stories = await listStories();
-    let story = stories.find((s) => s.id === activeId);
-    if (!story) {
-      story = newStory({
-        title: prefs.location ? `${prefs.location} story` : 'My photo story',
-        location: prefs.location,
-        placeType: prefs.placeType || undefined,
-        contextTags: prefs.contextTags,
-      });
-      await saveStory(story);
-      activeId = story.id;
-      localStorage.setItem(ACTIVE_STORY_KEY, activeId);
-    }
-    const { nextStage } = await savePromptToStory(story.id, this.current);
-    const btn = qs<HTMLButtonElement>('#card-save');
-    if (btn) {
-      btn.classList.add('is-saved');
-      btn.setAttribute('aria-pressed', 'true');
-      btn.innerHTML = `<span aria-hidden="true">✓</span> ${escapeHtml(t().card.saved)}`;
-    }
-    announce(nextStage ? `Saved to ${story.title}. Next stage: ${nextStage}.` : `Saved to ${story.title}.`);
-    this.toast(nextStage ? `Saved. Next: ${nextStage}` : 'Saved to your story.', 'stories');
-  }
-
-  private async copyCurrent(): Promise<void> {
-    if (!this.current) return;
-    const text = this.promptText(this.current);
-    try {
-      await navigator.clipboard.writeText(text);
-      announce(t().card.copied);
-      const btn = qs('#card-copy');
-      if (btn) btn.textContent = t().card.copied;
-    } catch {
-      this.toast('Copy is unavailable on this device.');
-    }
-  }
-
-  private async shareCurrent(): Promise<void> {
-    if (!this.current) return;
-    const text = this.promptText(this.current);
-    try {
-      const { Share } = await import('@capacitor/share');
-      await Share.share({ title: this.current.title, text });
-      return;
-    } catch {
-      /* fall through to Web Share / clipboard */
-    }
-    if (typeof navigator !== 'undefined' && navigator.share) {
-      try {
-        await navigator.share({ title: this.current.title, text });
-        return;
-      } catch {
-        /* user cancelled */
-        return;
-      }
-    }
-    await this.copyCurrent();
-  }
-
-  private promptText(p: Prompt): string {
-    return `${p.title}\n\n${p.assignment}\n\nWhy it matters: ${p.why}\n\n— PhotoCue`;
-  }
-
-  // ---- stories / saved views ---------------------------------------------
-
-  private async renderStories(savedOnly: boolean): Promise<void> {
-    const s = t();
-    const prefs = getPreferences();
-    const stories = await listStories();
-    const anyPrompts = stories.some((st) => st.prompts.length);
-
-    if (savedOnly) {
-      const all = stories.flatMap((st) => st.prompts.map((p) => ({ story: st, prompt: p })));
-      this.shell(`
-        <section class="page">
-          <p class="eyebrow">${escapeHtml(s.saved.collection)}</p>
-          <h1>${escapeHtml(s.saved.title)}</h1>
-          ${
-            all.length
-              ? `<div class="saved-list">${all
-                  .map(
-                    ({ story, prompt }) => `
-                <article class="saved-item">
-                  <span class="mode-label">${escapeHtml(prompt.mode)}</span>
-                  <h2>${escapeHtml(prompt.title)}</h2>
-                  <p>${escapeHtml(prompt.assignment)}</p>
-                  <small>In “${escapeHtml(story.title)}” · ${escapeHtml(prompt.status)}</small>
-                </article>`,
-                  )
-                  .join('')}</div>`
-              : emptyState(s.saved.emptyTitle, s.spin.spinButton, 'spin')
-          }
-        </section>`);
-      this.bindShellNav();
-      return;
-    }
-
-    this.shell(`
-      <section class="page">
-        <p class="eyebrow">${escapeHtml(s.stories.workspace)}</p>
-        <div class="page-head">
-          <h1>${escapeHtml(s.stories.title)}</h1>
-          <button class="btn-secondary" id="new-story">${escapeHtml(s.stories.newStory)}</button>
-        </div>
-        ${anyPrompts || stories.length ? stories.map((st) => this.storyBlock(st, prefs.ethicsReminders)).join('') : emptyState(s.stories.emptyTitle, s.spin.spinButton, 'spin')}
-      </section>`);
-
-    this.bindShellNav();
-    on(qs('#new-story'), 'click', async () => {
-      const story = newStory({ location: prefs.location, placeType: prefs.placeType || undefined });
-      await saveStory(story);
-      localStorage.setItem(ACTIVE_STORY_KEY, story.id);
-      this.render();
-    });
-    this.bindStoryBlocks(stories);
-  }
-
-  private storyBlock(story: Story, showEthics: boolean): string {
-    const s = t();
-    const nextStage = story.stages[story.stage];
-    const suggestion = nextStage
-      ? `<p class="next-stage">${escapeHtml(s.stories.nextStage)}: <b>${escapeHtml(nextStage)}</b>${
-          modeForStage(nextStage) ? ` <button class="btn-link" data-continue="${escapeHtml(story.id)}" data-mode="${escapeHtml(modeForStage(nextStage)!)}">${escapeHtml(s.stories.continue)} →</button>` : ''
-        }</p>`
-      : `<p class="next-stage">Story path complete.</p>`;
-    return `
-    <article class="story-card" data-story="${escapeHtml(story.id)}">
-      <div class="story-meta">
-        <span class="place-tag">${escapeHtml(story.location || 'General')}</span>
-        <div class="story-card-actions">
-          <button class="btn-icon" data-export-menu="${escapeHtml(story.id)}" aria-label="Export ${escapeHtml(story.title)}">⤓</button>
-          <button class="btn-icon danger" data-delete-story="${escapeHtml(story.id)}" aria-label="Delete ${escapeHtml(story.title)}">🗑</button>
-        </div>
-      </div>
-      <h2 contenteditable="false" class="story-title">${escapeHtml(story.title)}</h2>
-      <p class="story-question">${escapeHtml(story.question)}</p>
-      ${storyPath(story)}
-      ${suggestion}
-      <div class="story-export" data-export-panel="${escapeHtml(story.id)}" hidden>
-        <button data-export="pdf" data-id="${escapeHtml(story.id)}">${escapeHtml(s.stories.exportPdf)}</button>
-        <button data-export="text" data-id="${escapeHtml(story.id)}">${escapeHtml(s.stories.exportText)}</button>
-        <button data-export="md" data-id="${escapeHtml(story.id)}">${escapeHtml(s.stories.exportMd)}</button>
-        <button data-export="json" data-id="${escapeHtml(story.id)}">${escapeHtml(s.stories.exportJson)}</button>
-        <button data-export="image" data-id="${escapeHtml(story.id)}">${escapeHtml(s.stories.exportImage)}</button>
-      </div>
-      <ol class="saved-prompts" data-sortable="${escapeHtml(story.id)}">
-        ${story.prompts
-          .map(
-            (p, i) => `
-          <li class="saved-prompt" draggable="true" data-index="${i}" data-prompt="${escapeHtml(p.id)}">
-            <div class="drag-handle" aria-hidden="true">⋮⋮</div>
-            <details>
-              <summary><span class="sp-title">${escapeHtml(p.title)}</span> <span class="status-pill" data-status="${escapeHtml(p.status)}">${escapeHtml(p.status)}</span></summary>
-              <p class="assignment">${escapeHtml(p.assignment)}</p>
-              ${showEthics && p.ethics ? `<p class="ethics">◇ ${escapeHtml(p.ethics)}</p>` : ''}
-              <label class="field-label" for="status-${escapeHtml(p.id)}">${escapeHtml(s.stories.status)}</label>
-              <select id="status-${escapeHtml(p.id)}" class="field-select status-select" data-story="${escapeHtml(story.id)}" data-prompt="${escapeHtml(p.id)}">
-                ${(['Not started', 'Observed', 'Photographed', 'Needs another attempt', 'Complete'] as PromptStatus[])
-                  .map((st) => `<option ${st === p.status ? 'selected' : ''}>${st}</option>`)
-                  .join('')}
-              </select>
-              <label class="field-label" for="note-${escapeHtml(p.id)}">${escapeHtml(s.stories.addNote)}</label>
-              <textarea id="note-${escapeHtml(p.id)}" class="field-input note" data-story="${escapeHtml(story.id)}" data-prompt="${escapeHtml(p.id)}" rows="2" maxlength="4000" placeholder="${escapeHtml(s.stories.addNote)}">${escapeHtml(p.notes)}</textarea>
-              <button class="btn-link danger" data-remove-prompt="${escapeHtml(story.id)}|${escapeHtml(p.id)}">${escapeHtml(s.stories.remove)}</button>
-            </details>
-          </li>`,
-          )
-          .join('')}
-      </ol>
-    </article>`;
-  }
-
-  private bindStoryBlocks(stories: Story[]): void {
-    // Export panel toggles.
-    qsa<HTMLButtonElement>('[data-export-menu]').forEach((b) =>
-      on(b, 'click', () => {
-        const panel = qs(`[data-export-panel="${b.dataset.exportMenu}"]`);
-        if (panel) (panel as HTMLElement).hidden = !(panel as HTMLElement).hidden;
-      }),
-    );
-    qsa<HTMLButtonElement>('[data-export]').forEach((b) =>
-      on(b, 'click', () => {
-        const story = stories.find((s) => s.id === b.dataset.id);
-        if (story) this.exportStory(story, b.dataset.export as 'pdf' | 'text' | 'md' | 'json' | 'image');
-      }),
-    );
-    qsa<HTMLButtonElement>('[data-delete-story]').forEach((b) =>
-      on(b, 'click', async () => {
-        if (!confirm('Delete this story and its saved prompts? This cannot be undone.')) return;
-        await removeStory(b.dataset.deleteStory!);
-        this.render();
-      }),
-    );
-    qsa<HTMLButtonElement>('[data-continue]').forEach((b) =>
-      on(b, 'click', () => {
-        localStorage.setItem(ACTIVE_STORY_KEY, b.dataset.continue!);
-        savePreferences({ mode: b.dataset.mode as Mode });
-        this.navigate('spin');
-      }),
-    );
-    qsa<HTMLSelectElement>('.status-select').forEach((sel) =>
-      on(sel, 'change', async () => {
-        await setPromptStatus(sel.dataset.story!, sel.dataset.prompt!, sel.value as PromptStatus);
-        const pill = sel.closest('details')?.querySelector('.status-pill');
-        if (pill) {
-          pill.textContent = sel.value;
-          (pill as HTMLElement).dataset.status = sel.value;
-        }
-      }),
-    );
-    qsa<HTMLTextAreaElement>('textarea.note').forEach((ta) =>
-      on(ta, 'change', () => setPromptNote(ta.dataset.story!, ta.dataset.prompt!, ta.value)),
-    );
-    qsa<HTMLButtonElement>('[data-remove-prompt]').forEach((b) =>
-      on(b, 'click', async () => {
-        const [sid, pid] = b.dataset.removePrompt!.split('|');
-        await removePrompt(sid, pid);
-        this.render();
-      }),
-    );
-    this.bindDragReorder();
-  }
-
-  private bindDragReorder(): void {
-    qsa<HTMLElement>('[data-sortable]').forEach((listEl) => {
-      const storyId = listEl.dataset.sortable!;
-      let dragEl: HTMLElement | null = null;
-      qsa<HTMLElement>('.saved-prompt', listEl).forEach((li) => {
-        on(li, 'dragstart', () => {
-          dragEl = li;
-          li.classList.add('dragging');
-        });
-        on(li, 'dragend', async () => {
-          li.classList.remove('dragging');
-          const order = qsa<HTMLElement>('.saved-prompt', listEl);
-          const from = Number(dragEl?.dataset.index);
-          const to = order.indexOf(dragEl!);
-          if (!Number.isNaN(from) && to >= 0 && from !== to) {
-            await reorderPrompts(storyId, from, to);
-            this.render();
-          }
-          dragEl = null;
-        });
-        li.addEventListener('dragover', (e) => {
-          e.preventDefault();
-          const after = this.dragAfter(listEl, (e as DragEvent).clientY);
-          if (dragEl && after == null) listEl.appendChild(dragEl);
-          else if (dragEl && after) listEl.insertBefore(dragEl, after);
-        });
-      });
-    });
-  }
-
-  private dragAfter(container: HTMLElement, y: number): HTMLElement | null {
-    const els = qsa<HTMLElement>('.saved-prompt:not(.dragging)', container);
-    let closest: { offset: number; el: HTMLElement | null } = { offset: -Infinity, el: null };
-    for (const el of els) {
-      const box = el.getBoundingClientRect();
-      const offset = y - box.top - box.height / 2;
-      if (offset < 0 && offset > closest.offset) closest = { offset, el };
-    }
-    return closest.el;
-  }
-
-  private async exportStory(story: Story, format: 'pdf' | 'text' | 'md' | 'json' | 'image'): Promise<void> {
-    const base = story.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'photocue-story';
-    switch (format) {
-      case 'pdf':
-        await exportStoryPdf(story, 'a4');
-        break;
-      case 'text':
-        download(`${base}.txt`, storyToText(story), 'text/plain');
-        break;
-      case 'md':
-        download(`${base}.md`, storyToMarkdown(story), 'text/markdown');
-        break;
-      case 'json':
-        download(`${base}.json`, JSON.stringify(story, null, 2), 'application/json');
-        break;
-      case 'image': {
-        const cover = story.prompts[0];
-        if (!cover) {
-          this.toast('Save a prompt first to make a shareable image.');
-          return;
-        }
-        const blob = await promptToImage(cover);
-        download(`${base}.png`, blob, 'image/png');
-        break;
-      }
-    }
-  }
-
-  private bindShellNav(): void {
-    qsa<HTMLButtonElement>('[data-view]').forEach((b) => on(b, 'click', () => this.navigate(b.dataset.view as View)));
-  }
-
-  // ---- settings & workshop (delegated) -----------------------------------
-
-  private renderSettingsView(): void {
-    this.shell(renderSettings());
-    this.bindShellNav();
-    bindSettings({
-      exportBackup: () => this.exportBackup(),
-      importBackup: (file) => this.importBackup(file),
-      deleteAll: () => this.deleteAll(),
-      clearLocation: () => {
-        clearLocationData();
-        announce('Saved location cleared.');
-      },
-      openWorkshop: () => this.navigate('workshop'),
-      onChange: () => this.applyPrefsToDocument(),
-    });
-  }
-
-  private renderWorkshopView(): void {
-    this.shell(renderWorkshop());
-    this.bindShellNav();
-    bindWorkshop();
-  }
-
-  private async exportBackup(): Promise<void> {
-    const shareable = confirm(
-      'Include a device-only installation id in this backup?\n\nOK = keep it (personal backup).\nCancel = strip it (safe to share).',
-    );
-    const backup = await createBackup(!shareable);
-    download('photocue-backup.json', JSON.stringify(backup, null, 2), 'application/json');
-  }
-
-  private async importBackup(file: File): Promise<void> {
-    if (file.size > 2 * 1024 * 1024) {
-      alert('That file is too large to be a PhotoCue backup.');
-      return;
-    }
-    const raw = await file.text();
-    const summary = inspectBackup(raw);
-    if (!summary.ok) {
-      alert(summary.error || 'This file could not be imported.');
-      return;
-    }
-    const ok = confirm(
-      `This backup contains ${summary.storyCount} story(ies) and ${summary.promptCount} saved prompt(s)` +
-        `${summary.hasSettings ? ', plus settings' : ''}.\n\nImport now? Existing stories are kept.`,
-    );
-    if (!ok) return;
-    const n = await applyBackup(summary);
-    announce(`Imported ${n} story(ies).`);
-    this.navigate('stories');
-  }
-
-  private async deleteAll(): Promise<void> {
-    if (!confirm('Permanently delete ALL PhotoCue data on this device? This cannot be undone.')) return;
-    await clearAllData();
-    localStorage.clear();
-    sessionStorage.clear();
-    location.hash = '#/spin';
-    location.reload();
-  }
-
-  // ---- shared helpers -----------------------------------------------------
-
-  applyPrefsToDocument(): void {
-    const prefs = getPreferences();
+  look(): void {
+    const p = prefs();
     const el = document.documentElement;
-    el.classList.toggle('high-contrast', prefs.highContrast);
-    el.dataset.textSize = prefs.textSize;
-    el.dataset.motion = prefs.reducedMotion;
+    el.dataset.text = p.textSize;
+    if (p.theme === 'auto') delete el.dataset.theme;
+    else el.dataset.theme = p.theme;
   }
 
-  private toast(message: string, linkView?: View): void {
-    const existing = qs('.toast');
-    existing?.remove();
-    const el = document.createElement('div');
-    el.className = 'toast';
-    el.setAttribute('role', 'status');
-    el.innerHTML = `<span>${escapeHtml(message)}</span>${linkView ? `<button class="btn-link">View</button>` : ''}`;
-    document.body.appendChild(el);
-    if (linkView) on(el.querySelector('button'), 'click', () => this.navigate(linkView));
-    setTimeout(() => el.classList.add('show'), 10);
-    setTimeout(() => {
-      el.classList.remove('show');
-      setTimeout(() => el.remove(), 300);
-    }, 4000);
+  private route(): string[] {
+    const r = location.hash.replace(/^#\/?/, '').split('/');
+    // Addresses from PhotoCue 1.x
+    const old: Record<string, string> = { spin: '', saved: 'stories', workshop: 'group' };
+    if (r[0] in old) r[0] = old[r[0]];
+    return ['', 'job', 'stories', 'story', 'group', 'settings'].includes(r[0]) ? r : [''];
   }
 
-  private onGlobalKey(e: KeyboardEvent): void {
-    if (e.code !== 'Space' || this.view !== 'spin') return;
-    const tag = (e.target as HTMLElement)?.tagName;
-    if (['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON', 'SUMMARY'].includes(tag)) return;
-    e.preventDefault();
-    this.spin();
+  async draw(moved = false): Promise<void> {
+    const n = ++this.drawn;
+    clearInterval(this.tick);
+    const [view, id] = this.route();
+    let html = '';
+    try {
+      if (view === 'job') html = await this.jobView(id);
+      else if (view === 'stories') html = await this.storiesView();
+      else if (view === 'story') html = await this.storyView(id);
+      else if (view === 'group') html = this.groupView();
+      else if (view === 'settings') html = this.settingsView();
+      else html = await this.homeView();
+    } catch (e) {
+      console.error(e);
+      html = `<div class="page"><h1>PhotoCue can’t open its storage</h1><p>This browser is blocking saved data, which often happens in private windows. Open PhotoCue in a normal window and try again.</p></div>`;
+    }
+    if (n !== this.drawn) return; // a later draw overtook this one
+    const main = $('#main')!;
+    main.innerHTML = html;
+    document.body.dataset.view = view || 'home';
+    const at = view === 'job' || view === 'story' ? 'stories' : view;
+    $$('[data-nav]').forEach((a) => (a.dataset.nav === at ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+    const h1 = $('h1', main);
+    document.title = view && h1?.textContent ? `${h1.textContent} · PhotoCue` : 'PhotoCue';
+    if (moved) {
+      scrollTo(0, 0);
+      main.focus({ preventScroll: true });
+    }
+    void this.photos();
+    if (view === 'job') {
+      this.clock();
+      this.tick = window.setInterval(() => this.clock(), 5000);
+    }
+  }
+
+  private async photos(): Promise<void> {
+    for (const img of $$<HTMLImageElement>('img[data-photo]')) {
+      const id = img.dataset.photo!;
+      let u = this.urls.get(id);
+      if (!u) {
+        const b = await getPhoto(id);
+        if (!b) continue;
+        u = URL.createObjectURL(b);
+        this.urls.set(id, u);
+      }
+      img.src = u;
+    }
+  }
+
+  // ------------------------------------------------------------ Assignment
+
+  private gap = (): Gap | null => read<Gap | null>('pc-gap', null);
+
+  private next(role?: Role): Assignment {
+    const p = prefs();
+    const seen = read<string[]>('pc-seen', []);
+    const cur = read<{ id: string } | null>('pc-current', null);
+    const x = pick({ place: p.place, minutes: p.minutes, who: p.who, role, light: lightNow(phaseAt(Date.now(), p.spot)), seen, not: cur ? [cur.id] : [] });
+    write('pc-seen', [...seen.filter((s) => s !== x.id), x.id].slice(-150));
+    write('pc-current', { id: x.id });
+    return x;
+  }
+
+  private async homeView(): Promise<string> {
+    const p = prefs();
+    let gap = this.gap();
+    const story = gap ? await getStory(gap.storyId) : undefined;
+    if (gap && !story) {
+      write('pc-gap', null);
+      gap = null;
+    }
+    const cur = read<{ id: string; rule?: string } | null>('pc-current', null);
+    const x = cur ? byId(cur.id) : undefined;
+    const rule = cur?.rule;
+    const busy = await activeJob();
+    const sel = (key: string, label: string, opts: { id: string | number; label: string }[], v: unknown) =>
+      `<label class="pick"><span class="sr">${label}</span><select data-pref="${key}">${opts.map((o) => `<option value="${o.id}"${o.id === v ? ' selected' : ''}>${h(o.label)}</option>`).join('')}</select></label>`;
+    return `${busy ? `<a class="busy" href="#/job/${h(busy.id)}">You’re in the middle of <b>${h(busy.title)}</b>. Go back to it</a>` : ''}
+    <div class="${x ? 'split' : 'ready'}">
+      <article class="panel">
+        <div class="picks">${sel('place', 'Place', PLACES, p.place)}${sel('minutes', 'Time you have', TIMES.map((t) => ({ id: t.id, label: t.short })), p.minutes)}${sel('who', 'People', [{ id: 'any', label: 'Any subject' }, { id: 'p', label: 'With people' }, { id: 'n', label: 'No people' }], p.who)}</div>
+        ${gap && story ? `<p class="gap">For <b>${h(story.title)}</b>: ${h(roleLabel(gap.role).toLowerCase())} <button class="link" data-do="ungap">Stop looking for this</button></p>` : ''}
+        <div class="stage"><button class="spin" data-do="another" aria-label="${x ? 'Spin for another assignment' : 'Spin for an assignment'}"><i style="--t:${this.turns}">${APERTURE}</i><span>Spin</span></button>
+        <div class="say" aria-live="polite">${x ? this.words(x, rule, p.minutes) : '<h1>Tap to spin</h1><p class="lead">You’ll get something to photograph and the shots to make.</p>'}</div></div>
+        ${x ? `<div class="bar"><button class="btn line" data-do="keep">Save</button><button class="btn go" data-do="start">Start</button></div>` : this.credit()}
+      </article>
+      ${x ? `<section class="sheet">${this.sheet(x)}
+        <div class="row"><button class="btn line" data-do="share">Share</button></div>
+        ${this.credit()}</section>` : ''}
+    </div>`;
+  }
+
+  private words(x: Assignment, rule: string | undefined, have: Minutes): string {
+    const facts = [
+      x.minutes < have ? `Takes about ${timeLabel(x.minutes)}.` : '',
+      needsLight(x),
+    ].filter(Boolean).join(' ');
+    return `<h1>${h(x.title)}</h1><p class="lead">${h(x.text)}</p>${facts ? `<p>${facts}</p>` : ''}
+      ${rule ? `<p class="rule">${h(rule)}</p><p><button class="link" data-do="rule">Change the rule</button> <button class="link" data-do="unrule">Remove it</button></p>` : `<p><button class="link" data-do="rule">Make it harder</button></p>`}`;
+  }
+
+  private sheet(x: Assignment): string {
+    const note = prefs().askNotes ? askNote(x) : '';
+    return `<h2>Shots</h2><ol class="shots plain">${x.shots.map((s) => `<li><span class="num"></span><span>${h(s)}</span></li>`).join('')}</ol>
+      <h2>How to get it</h2><p>${h(x.tip)}</p>
+      ${note ? `<h2>${x.who === 'n' ? 'Permission' : 'People'}</h2><p>${h(note)}</p>` : ''}${this.light(x.place)}`;
+  }
+
+  private light(place: Place): string {
+    const { spot } = prefs();
+    const now = Date.now();
+    const s = startSettings(phaseAt(now, spot), ROOM.includes(place));
+    const lines = `<p>${h(s.camera)}</p><p>Phone: ${h(s.phone.charAt(0).toLowerCase() + s.phone.slice(1))}</p>`;
+    if (!spot) {
+      return `<h2>Light</h2>${lines}<div class="row"><button class="btn line" data-do="locate">Show sunset for my location</button><a class="link" href="#/settings">Choose a city</a></div>`;
+    }
+    const d = sunDay(now, spot);
+    const pc = (t: number | null, or: number) => (t === null ? or : Math.max(0, Math.min(100, ((t - d.start) / 864_000))));
+    let strip = '';
+    if (d.sunrise !== null && d.sunset !== null) {
+      const v = [pc(d.dawn, 0), pc(d.sunrise, 0), pc(d.morningEnd, 50), pc(d.eveningStart, 50), pc(d.sunset, 100), pc(d.dusk, 100)].map((n) => `${n.toFixed(1)}%`);
+      strip = `<div class="day" role="img" aria-label="${h(`Sunrise ${clock(d.sunrise, spot.tz)}, sunset ${clock(d.sunset, spot.tz)}`)}" style="--a:${v[0]};--b:${v[1]};--c:${v[2]};--d:${v[3]};--e:${v[4]};--f:${v[5]}"><i style="left:${pc(now, 0).toFixed(1)}%"></i></div>
+        <div class="times"><span style="left:${v[1]}">${clock(d.sunrise, spot.tz)}</span><span style="left:${v[4]}">${clock(d.sunset, spot.tz)}</span></div>`;
+    }
+    return `<h2>Light${spot.tz ? ` in ${h(spot.label)}` : ''}</h2><p>${h(lightText(now, spot))}</p>${strip}${lines}`;
+  }
+
+  private credit(): string {
+    return `<footer class="credit"><span>Made by <a href="https://storitellah.com" target="_blank" rel="noopener">Brian Otieno</a></span>
+      <a class="kofi" href="https://ko-fi.com/kiberastories" target="_blank" rel="noopener"><img src="${import.meta.env.BASE_URL}ko-fi.webp" alt="" width="20" height="16">Tip on Ko-fi</a>
+      <button class="link" data-do="install"${canInstall() ? '' : ' hidden'}>Install app</button></footer>`;
+  }
+
+  private another(): void {
+    if (this.spinning) return;
+    this.next(this.gap()?.role);
+    this.turns++;
+    navigator.vibrate?.(8);
+    const done = async () => {
+      this.spinning = false;
+      if (this.route()[0]) return; // went to another screen while it was turning
+      await this.draw();
+      scrollTo(0, 0);
+      $<HTMLButtonElement>('.spin')?.focus({ preventScroll: true });
+    };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return void done();
+    this.spinning = true;
+    scrollTo(0, 0);
+    $('.panel')?.classList.add('turning');
+    $('.spin i')?.style.setProperty('--t', String(this.turns));
+    setTimeout(() => void done(), 750);
+  }
+
+  private current(): { x: Assignment; rule?: string } | null {
+    const c = read<{ id: string; rule?: string } | null>('pc-current', null);
+    const x = c && byId(c.id);
+    return x ? { x, rule: c.rule } : null;
+  }
+
+  private takeCurrent(): Job | null {
+    const c = this.current();
+    if (!c) return null;
+    const j = jobFrom(c.x, { rule: c.rule, storyId: this.gap()?.storyId });
+    // Picking for a gap means this picture does that job, whatever the library says.
+    const g = this.gap();
+    if (g) j.role = g.role;
+    write('pc-gap', null);
+    write('pc-current', null);
+    return j;
+  }
+
+  private jobText(x: { title: string; text: string; shots: (string | { text: string })[]; tip: string; rule?: string; light?: Assignment['light'] }): string {
+    return [x.title, '', x.text, ...(x.rule ? [x.rule] : []), '', ...x.shots.map((s, i) => `${i + 1}. ${typeof s === 'string' ? s : s.text}`), '', [x.tip, needsLight(x)].filter(Boolean).join(' '), '', 'From PhotoCue by Brian Otieno'].join('\n');
+  }
+
+  // ------------------------------------------------------------ Shooting / one assignment
+
+  private async jobView(id: string): Promise<string> {
+    const j = await getJob(id);
+    if (!j) return this.missing('That assignment isn’t on this device', 'It may have been deleted, or saved in another browser.');
+    const stories = await allStories();
+    const story = stories.find((s) => s.id === j.storyId);
+    const note = prefs().askNotes ? askNote(j) : '';
+    const bar =
+      j.status === 'active'
+        ? `<p class="clock" id="clock"></p><button class="btn go" data-do="finish">Finish</button>`
+        : j.status === 'saved'
+          ? `<button class="btn go" data-do="startjob">Start</button>`
+          : `<button class="btn line" data-do="sharejob">Share</button><button class="btn go" data-do="startjob">Shoot it again</button>`;
+    return `<div class="split" data-job="${h(j.id)}">
+      <article class="panel">
+        ${j.status === 'active' ? '' : `<p><a class="back" href="${story ? `#/story/${h(story.id)}` : '#/stories'}">${ICON.back}${h(story?.title ?? 'Stories')}</a></p>`}
+        <div class="say"><h1>${h(j.title)}</h1><p class="lead">${h(j.text)}</p>${j.rule ? `<p class="rule">${h(j.rule)}</p>` : ''}</div>
+        <div class="bar">${bar}</div>
+      </article>
+      <section class="sheet">
+        <h2>Shots <span id="count">${this.count(j)}</span></h2>
+        <ol class="shots">${j.shots.map((s, i) => `<li class="${s.done ? 'done' : ''}">
+          <label class="tick"><input type="checkbox" data-shot="${i}"${s.done ? ' checked' : ''}><span class="num"></span><span>${h(s.text)}</span></label>
+          <label class="add" title="Add a picture">${s.photo ? '' : ICON.camera}<span class="sr">${s.photo ? 'Replace' : 'Add'} the picture for shot ${i + 1}</span><input type="file" accept="image/*" data-file="${i}">${s.photo ? `<img data-photo="${h(s.photo)}" alt="Picture for shot ${i + 1}">` : ''}</label>
+          ${s.photo ? `<button class="link unphoto" data-do="unphoto" data-i="${i}">Remove picture</button>` : ''}</li>`).join('')}</ol>
+        <label class="field"><span>Notes</span><textarea data-notes rows="4" maxlength="4000" placeholder="Names, places, what was said">${h(j.notes)}</textarea></label>
+        ${j.tip ? `<h2>How to get it</h2><p>${h(j.tip)}</p>` : ''}
+        ${note ? `<h2>${j.who === 'n' ? 'Permission' : 'People'}</h2><p>${h(note)}</p>` : ''}
+        ${j.status === 'done' ? '' : this.light(j.place)}
+        <h2>Story</h2>
+        <div class="two"><label class="field"><span>Part of</span><select data-jobstory><option value="">No story</option>${stories.map((s) => `<option value="${h(s.id)}"${s.id === j.storyId ? ' selected' : ''}>${h(s.title)}</option>`).join('')}<option value="+">New story…</option></select></label>
+        <label class="field"><span>Its job in the story</span><select data-jobrole>${ROLES.map((r) => `<option value="${r.id}"${r.id === j.role ? ' selected' : ''}>${r.label}</option>`).join('')}</select></label></div>
+        <div class="row">${j.status === 'active' ? `<button class="btn line" data-do="pause">Stop for now</button>` : ''}<button class="link danger" data-do="deljob">Delete this assignment</button></div>
+      </section></div>`;
+  }
+
+  private count = (j: Job): string => `${j.shots.filter((s) => s.done).length} of ${j.shots.length}`;
+
+  private async clock(): Promise<void> {
+    const el = $('#clock');
+    const id = $('[data-job]')?.dataset.job;
+    const j = el && id ? await getJob(id) : undefined;
+    if (!el || !j) return;
+    const m = minutesLeft(j);
+    el.textContent = m > 90 ? `${Math.floor(m / 60)} h ${m % 60} min left` : m > 0 ? `${m} min left` : 'Time’s up';
+  }
+
+  // ------------------------------------------------------------ Stories
+
+  private async storiesView(): Promise<string> {
+    const [stories, jobs] = [await allStories(), await allJobs()];
+    const loose = jobs.filter((j) => !j.storyId);
+    if (!stories.length && !jobs.length) {
+      return `<div class="page"><h1>Stories</h1><p class="lead">A story is a set of assignments about one place or person. PhotoCue shows you which pictures are still missing.</p>
+        <div class="row"><button class="btn" data-do="newstory">Start a story</button><a class="btn line" href="#/">Get an assignment first</a></div></div>`;
+    }
+    return `<div class="page"><div class="head"><h1>Stories</h1><button class="btn" data-do="newstory">New story</button></div>
+      <ul class="stories">${stories.map((s) => {
+        const js = jobs.filter((j) => j.storyId === s.id);
+        const got = new Set(js.filter((j) => j.status === 'done').map((j) => j.role));
+        const pics = js.flatMap((j) => j.shots.flatMap((x) => (x.photo ? [x.photo] : []))).slice(0, 4);
+        return `<li><a href="#/story/${h(s.id)}"><h2>${h(s.title)}</h2>${pics.length ? `<div class="strip">${pics.map((p) => `<img data-photo="${h(p)}" alt="">`).join('')}</div>` : ''}<p>${got.size} of ${ROLES.length} kinds of picture done</p></a></li>`;
+      }).join('')}</ul>
+      ${loose.length ? `<h2>Not in a story</h2>${this.jobList(loose)}` : ''}</div>`;
+  }
+
+  private jobList(js: Job[]): string {
+    const word = (j: Job) => (j.status === 'active' ? 'Shooting now' : j.status === 'done' ? `Done, ${this.count(j)} shots` : 'Not started');
+    return `<ul class="jobs">${js.map((j) => `<li><a href="#/job/${h(j.id)}"><b>${h(j.title)}</b><span>${word(j)}</span></a></li>`).join('')}</ul>`;
+  }
+
+  private async storyView(id: string): Promise<string> {
+    const s = await getStory(id);
+    if (!s) return this.missing('That story isn’t on this device', 'It may have been deleted, or saved in another browser.');
+    const js = await jobsIn(id);
+    const left = ROLES.filter((r) => !js.some((j) => j.role === r.id && j.status === 'done'));
+    const cell = (r: (typeof ROLES)[number]) => {
+      const mine = js.filter((j) => j.role === r.id);
+      const photo = mine.flatMap((j) => j.shots).find((x) => x.photo)?.photo;
+      const best = mine.find((j) => j.shots.some((x) => x.photo)) ?? mine.find((j) => j.status === 'done') ?? mine[0];
+      if (!best) return `<li><button class="cell empty" data-do="fill" data-role="${r.id}"><b>${r.label}</b><span>${r.need}</span><em>Find one</em></button></li>`;
+      return `<li><a class="cell ${photo ? 'pic' : best.status}" href="#/job/${h(best.id)}">${photo ? `<img data-photo="${h(photo)}" alt="">` : ''}<b>${r.label}</b>${photo ? '' : `<span>${h(best.title)}</span><em>${best.status === 'done' ? 'Done' : 'Not shot yet'}</em>`}</a></li>`;
+    };
+    return `<div class="page" data-story="${h(s.id)}"><p><a class="back" href="#/stories">${ICON.back}Stories</a></p>
+      <h1 class="sr">${h(s.title)}</h1>
+      <input class="title" data-storyfield="title" value="${h(s.title)}" maxlength="120" aria-label="Story title">
+      <label class="field"><span>What do you want to find out?</span><textarea data-storyfield="question" rows="2" maxlength="4000">${h(s.question)}</textarea></label>
+      <p class="lead">${left.length ? `Still missing: ${left.map((r) => r.label.toLowerCase()).join(', ')}.` : 'You have every kind of picture. Now edit.'}</p>
+      <ul class="contact">${ROLES.map(cell).join('')}</ul>
+      ${js.length ? `<h2>Assignments</h2>${this.jobList(js)}` : ''}
+      <div class="row"><button class="btn line" data-do="pdf">Save as PDF</button><button class="btn line" data-do="image">Save contact sheet</button><button class="link danger" data-do="delstory">Delete this story</button></div></div>`;
+  }
+
+  private missing(title: string, body: string): string {
+    return `<div class="page"><h1>${title}</h1><p>${body}</p><div class="row"><a class="btn" href="#/stories">See your stories</a></div></div>`;
+  }
+
+  // ------------------------------------------------------------ Group
+
+  private group = (): Group => ({ names: '', place: 'any', minutes: 30, who: 'any', people: [], ...read<Partial<Group>>('pc-group', {}) });
+
+  private groupView(): string {
+    const g = this.group();
+    const opts = (l: { id: string | number; label: string }[], v: unknown) => l.map((o) => `<option value="${o.id}"${o.id === v ? ' selected' : ''}>${h(o.label)}</option>`).join('');
+    const people = g.people.filter((p) => byId(p.id));
+    return `<div class="page"><h1>Group</h1><p class="lead">For classes, workshops and photo walks. Everyone gets a different assignment for the same place.</p>
+      <form id="group"><label class="field"><span>Names, one on each line</span><textarea name="names" rows="5" maxlength="4000" placeholder="Achieng&#10;Brian&#10;Wanjiru">${h(g.names)}</textarea></label>
+        <div class="three"><label class="field"><span>Place</span><select name="place">${opts(PLACES, g.place)}</select></label><label class="field"><span>Time</span><select name="minutes">${opts(TIMES, g.minutes)}</select></label><label class="field"><span>People</span><select name="who">${opts([{ id: 'any', label: 'Any subject' }, { id: 'p', label: 'With people' }, { id: 'n', label: 'No people' }], g.who)}</select></label></div>
+        <div class="row"><button class="btn" type="button" data-do="deal">${people.length ? 'Give out new ones' : 'Give out assignments'}</button></div></form>
+      ${people.length ? `<div class="head"><h2>${people.length} ${people.length === 1 ? 'assignment' : 'assignments'}</h2><div class="row"><button class="btn line" data-do="grouppdf">Save as PDF</button><button class="btn line" data-do="groupshare">Share all</button></div></div>
+        <ol class="people">${people.map((p, i) => {
+          const x = byId(p.id)!;
+          return `<li><details><summary><b>${h(p.name)}</b><span>${h(x.title)}</span></summary><p>${h(x.text)}</p><ol class="shots plain">${x.shots.map((s) => `<li><span class="num"></span><span>${h(s)}</span></li>`).join('')}</ol><p>${h(x.tip)}</p>${x.light ? `<p>${needsLight(x)}</p>` : ''}
+          <div class="row"><button class="link" data-do="swap" data-i="${i}">Give them another</button><button class="link" data-do="sendone" data-i="${i}">Send to ${h(p.name)}</button></div></details></li>`;
+        }).join('')}</ol>` : ''}</div>`;
+  }
+
+  private readGroup(): Group {
+    const f = new FormData($<HTMLFormElement>('#group')!);
+    return { ...this.group(), names: sanitizeMultiline(f.get('names')), place: f.get('place') as Place, minutes: Number(f.get('minutes')) as Minutes, who: f.get('who') as Prefs['who'] };
+  }
+
+  private deal(): void {
+    const g = this.readGroup();
+    const names = g.names.split('\n').map((n) => sanitizeText(n, 60)).filter(Boolean).slice(0, 60);
+    if (!names.length) {
+      toast('Add at least one name first.');
+      $<HTMLTextAreaElement>('#group textarea')?.focus();
+      return;
+    }
+    const before = g.people.map((p) => p.id);
+    const given: string[] = [];
+    g.people = names.map((name, i) => {
+      // Spread the kinds of picture out so the group can build one story together.
+      const x = pick({ place: g.place, minutes: g.minutes, who: g.who, role: ROLES[i % ROLES.length].id, seen: before, not: given });
+      const y = given.includes(x.id) || x.minutes > g.minutes ? pick({ place: g.place, minutes: g.minutes, who: g.who, seen: [...before, ...given], not: given }) : x;
+      given.push(y.id);
+      return { name, id: y.id };
+    });
+    write('pc-group', g);
+    void this.draw().then(() => $('.people')?.scrollIntoView({ block: 'nearest' }));
+  }
+
+  // ------------------------------------------------------------ Settings
+
+  private settingsView(): string {
+    const p = prefs();
+    const radio = (key: string, v: string, l: [string, string][]) => `<div class="seg">${l.map(([id, t]) => `<label><input type="radio" name="${key}" data-pref="${key}" value="${id}"${id === v ? ' checked' : ''}><span>${t}</span></label>`).join('')}</div>`;
+    return `<div class="page"><h1>Settings</h1>
+      <h2>Light times</h2><p>PhotoCue works out sunrise and sunset on this device. Your position is rounded to about 11 km and isn’t sent anywhere.</p>
+      <div class="two"><label class="field"><span>City</span><select data-city><option value="">${p.spot && !p.spot.tz ? 'My location' : 'Not set'}</option>${CITIES.map((c) => `<option${p.spot?.tz && p.spot.label === c.label ? ' selected' : ''}>${h(c.label)}</option>`).join('')}</select></label></div>
+      <div class="row"><button class="btn line" data-do="locate">Use my location</button>${p.spot ? `<button class="link" data-do="unlocate">Forget it</button>` : ''}</div>
+      <fieldset><legend>Text size</legend>${radio('textSize', p.textSize, [['normal', 'Normal'], ['large', 'Large'], ['largest', 'Largest']])}</fieldset>
+      <fieldset><legend>Colours</legend>${radio('theme', p.theme, [['auto', 'Same as device'], ['light', 'Light'], ['dark', 'Dark']])}</fieldset>
+      <h2>Permission reminders</h2><label class="check"><input type="checkbox" data-pref="askNotes"${p.askNotes ? ' checked' : ''}><span>Remind me what to ask people before I photograph them</span></label>
+      <h2>Your work</h2><p>Stories, notes and pictures are saved in this browser only. Clearing the browser’s data deletes them, so keep a backup.</p>
+      <div class="row"><button class="btn line" data-do="backup">Save a backup</button><label class="btn line file">Restore a backup<input type="file" accept="application/json,.json" data-restore></label><button class="link danger" data-do="wipe">Delete everything</button></div>
+      <h2>About</h2><p>PhotoCue ${APP_VERSION}. ${ASSIGNMENTS.length} assignments. No account and no tracking. <a href="https://github.com/storitellah/photocue" target="_blank" rel="noopener">Code on GitHub</a></p>
+      ${this.credit()}</div>`;
+  }
+
+  // ------------------------------------------------------------ Events
+
+  private async withJob(f: (j: Job) => Promise<void> | void): Promise<void> {
+    const j = await getJob($('[data-job]')?.dataset.job ?? '');
+    if (j) await f(j);
+  }
+
+  private async click(e: Event): Promise<void> {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-do]');
+    if (!b) return;
+    try {
+      await this.act(b.dataset.do!, b);
+    } catch (err) {
+      console.error(err);
+      toast((err as Error).message || 'That didn’t work. Try again.');
+    }
+  }
+
+  private async act(what: string, b: HTMLElement): Promise<void> {
+    const storyId = $('[data-story]')?.dataset.story ?? '';
+    switch (what) {
+      case 'another': return this.another();
+      case 'ungap': write('pc-gap', null); return this.draw();
+      case 'rule': case 'unrule': {
+        const c = this.current();
+        if (!c) return;
+        const others = RULES.filter((r) => r !== c.rule);
+        write('pc-current', { id: c.x.id, ...(what === 'rule' ? { rule: others[Math.floor(Math.random() * others.length)] } : {}) });
+        return this.draw();
+      }
+      case 'start': {
+        const running = await activeJob();
+        if (running && !(await ask('Start a new assignment?', `“${running.title}” is still going. It will be kept in Stories so you can finish it later.`, 'Start the new one'))) return;
+        const j = this.takeCurrent();
+        if (!j) return;
+        await startJob(j);
+        location.hash = `#/job/${j.id}`;
+        return;
+      }
+      case 'keep': {
+        const j = this.takeCurrent();
+        if (!j) return;
+        await putJob(j);
+        await this.draw(true);
+        return toast(`Saved “${j.title}”. It’s in Stories.`);
+      }
+      case 'share': {
+        const c = this.current();
+        return c ? share(c.x.title, this.jobText({ ...c.x, rule: c.rule })) : undefined;
+      }
+      case 'sharejob': return this.withJob((j) => share(j.title, this.jobText(j)));
+      case 'startjob': return this.withJob(async (j) => { await startJob(j); await this.draw(true); });
+      case 'pause': return this.withJob(async (j) => { j.status = 'saved'; await putJob(j); location.hash = '#/'; toast('Kept in Stories.'); });
+      case 'finish': return this.withJob(async (j) => {
+        const left = j.shots.filter((s) => !s.done).length;
+        if (left === j.shots.length && !(await ask('Finish without ticking any shots?', 'You can still tick them or add pictures later.', 'Finish'))) return;
+        await finishJob(j);
+        await this.draw(true);
+        toast(left ? `Finished with ${left} ${left === 1 ? 'shot' : 'shots'} to go.` : 'Finished. All shots done.');
+      });
+      case 'unphoto': return this.withJob(async (j) => {
+        const s = j.shots[Number(b.dataset.i)];
+        if (s?.photo) await dropPhoto(s.photo);
+        if (s) delete s.photo;
+        await putJob(j);
+        await this.draw();
+      });
+      case 'deljob': return this.withJob(async (j) => {
+        if (!(await ask('Delete this assignment?', 'Its notes and pictures in PhotoCue go too. The originals on your phone or camera stay.', 'Delete'))) return;
+        await deleteJob(j.id);
+        location.hash = j.storyId ? `#/story/${j.storyId}` : '#/stories';
+      });
+      case 'newstory': {
+        const t = await askText('New story', 'What is it about?', 'Create');
+        if (t === null) return;
+        const s = await newStory(t);
+        location.hash = `#/story/${s.id}`;
+        return;
+      }
+      case 'fill': {
+        write('pc-gap', { storyId, role: b.dataset.role });
+        write('pc-current', null);
+        location.hash = '#/';
+        return;
+      }
+      case 'delstory': {
+        const js = await jobsIn(storyId);
+        if (!(await ask('Delete this story?', js.length ? `Its ${js.length} ${js.length === 1 ? 'assignment goes' : 'assignments go'} too, with their notes and pictures in PhotoCue. The originals on your phone or camera stay.` : 'It has no assignments yet.', 'Delete'))) return;
+        await deleteStory(storyId);
+        location.hash = '#/stories';
+        return;
+      }
+      case 'pdf': case 'image': {
+        const s = await getStory(storyId);
+        if (!s) return;
+        const js = await jobsIn(storyId);
+        if (what === 'image' && !js.some((j) => j.shots.some((x) => x.photo))) return toast('Add a picture to one of the shots first.');
+        toast(what === 'pdf' ? 'Making the PDF…' : 'Making the contact sheet…');
+        if (what === 'pdf') await giveFile(`${slug(s.title)}.pdf`, await (await import('../out/pdf')).storyPdf(s, js));
+        else await giveFile(`${slug(s.title)}.jpg`, await (await import('../out/sheet')).contactSheet(s, js));
+        return;
+      }
+      case 'deal': return this.deal();
+      case 'swap': {
+        const g = this.group();
+        const i = Number(b.dataset.i);
+        const all = g.people.map((p) => p.id);
+        g.people[i].id = pick({ place: g.place, minutes: g.minutes, who: g.who, not: all }).id;
+        write('pc-group', g);
+        await this.draw();
+        $$<HTMLDetailsElement>('.people details')[i].open = true;
+        return;
+      }
+      case 'sendone': case 'groupshare': {
+        const g = this.group();
+        const l = what === 'sendone' ? [g.people[Number(b.dataset.i)]] : g.people;
+        return share('PhotoCue assignments', l.map((p) => `${p.name}\n${this.jobText(byId(p.id)!).replace(/\n\nFrom PhotoCue.*$/, '')}`).join('\n\n----------\n\n') + '\n\nFrom PhotoCue by Brian Otieno');
+      }
+      case 'grouppdf': {
+        const g = this.group();
+        toast('Making the PDF…');
+        return giveFile('photocue-group.pdf', await (await import('../out/pdf')).groupPdf(g.people.map((p) => ({ name: p.name, x: byId(p.id)! })), placeLabel(g.place), timeLabel(g.minutes)));
+      }
+      case 'locate': {
+        b.setAttribute('disabled', '');
+        try {
+          setPrefs({ spot: await locate() });
+        } finally {
+          b.removeAttribute('disabled');
+        }
+        await this.draw();
+        return toast('Light times are set for where you are.');
+      }
+      case 'unlocate': setPrefs({ spot: null }); return this.draw();
+      case 'backup': {
+        toast('Making the backup…');
+        const { makeBackup } = await import('../store/backup');
+        return giveFile(`photocue-backup-${new Date().toISOString().slice(0, 10)}.json`, new Blob([await makeBackup()], { type: 'application/json' }));
+      }
+      case 'wipe': {
+        if (!(await ask('Delete everything?', 'All stories, assignments, notes and pictures in PhotoCue will be gone for good. Save a backup first if you might want them.', 'Delete everything'))) return;
+        await wipe();
+        Object.keys(localStorage).filter((k) => k.startsWith('pc-')).forEach((k) => localStorage.removeItem(k));
+        location.hash = '';
+        location.reload();
+        return;
+      }
+      case 'install': return install();
+      case 'update': return this.updating ? applyUpdate() : undefined;
+    }
+  }
+
+  private async change(e: Event): Promise<void> {
+    const t = e.target as HTMLInputElement;
+    const d = t.dataset;
+    try {
+      if (d.pref) {
+        const v = t.type === 'checkbox' ? t.checked : d.pref === 'minutes' ? Number(t.value) : t.value;
+        setPrefs({ [d.pref]: v } as Partial<Prefs>);
+        this.look();
+        if (['place', 'minutes', 'who'].includes(d.pref)) {
+          if (this.current()) this.next(this.gap()?.role);
+          await this.draw();
+          $<HTMLSelectElement>(`select[data-pref="${d.pref}"]`)?.focus({ preventScroll: true });
+        }
+      } else if ('city' in d) {
+        setPrefs({ spot: CITIES.find((c) => c.label === t.value) ?? null });
+        await this.draw();
+      } else if (d.shot) {
+        await this.withJob(async (j) => {
+          j.shots[Number(d.shot)].done = t.checked;
+          await putJob(j);
+          t.closest('li')?.classList.toggle('done', t.checked);
+          $('#count')!.textContent = this.count(j);
+        });
+      } else if (d.file && t.files?.[0]) {
+        const file = t.files[0];
+        const { keepPhoto } = await import('../store/photo');
+        const id = await keepPhoto(file);
+        await this.withJob(async (j) => {
+          const s = j.shots[Number(d.file)];
+          if (s.photo) await dropPhoto(s.photo);
+          s.photo = id;
+          s.done = true;
+          await putJob(j);
+        });
+        await this.draw();
+      } else if ('notes' in d) {
+        await this.withJob(async (j) => { j.notes = sanitizeMultiline(t.value); await putJob(j); });
+      } else if ('jobstory' in d) {
+        await this.withJob(async (j) => {
+          if (t.value === '+') {
+            const name = await askText('New story', 'What is it about?', 'Create');
+            if (name !== null) j.storyId = (await newStory(name)).id;
+          } else j.storyId = t.value || null;
+          await putJob(j);
+          await this.draw();
+        });
+      } else if ('jobrole' in d) {
+        await this.withJob(async (j) => { j.role = t.value as Role; await putJob(j); });
+      } else if (d.storyfield) {
+        const s = await getStory($('[data-story]')?.dataset.story ?? '');
+        if (!s) return;
+        if (d.storyfield === 'title') s.title = t.value = sanitizeText(t.value) || s.title;
+        else s.question = sanitizeMultiline(t.value);
+        await putStory(s as Story);
+      } else if (t.form?.id === 'group') {
+        write('pc-group', this.readGroup());
+      } else if ('restore' in d && t.files?.[0]) {
+        const { readBackup, restore } = await import('../store/backup');
+        const r = readBackup(await t.files[0].text());
+        t.value = '';
+        if (!(await ask('Restore this backup?', `It has ${r.stories.length} ${r.stories.length === 1 ? 'story' : 'stories'} and ${r.jobs.length} ${r.jobs.length === 1 ? 'assignment' : 'assignments'}. They’re added to what’s already here.`, 'Restore'))) return;
+        await restore(r);
+        location.hash = '#/stories';
+        toast('Backup restored.');
+      }
+    } catch (err) {
+      console.error(err);
+      if (t.type === 'file') t.value = '';
+      toast((err as Error).message || 'That didn’t save. Try again.');
+    }
   }
 }

@@ -1,52 +1,34 @@
 # Contributing to PhotoCue
 
-Thank you for helping. Photographers, storytellers, educators, designers,
-translators, and developers are all welcome — you do not need to write code to
-contribute.
+You don’t need to write code to help. Assignments, translations and bug reports are all useful.
 
-## Ways to contribute
+## Writing an assignment
 
-- **Prompt vocabulary & templates** — expand the modular banks (see below).
-- **Translations** — add a language dictionary under `src/i18n/`.
-- **Place types & context tags** — extend `src/data/`.
-- **Ethical guidance** — improve the reminders.
-- **Design, accessibility, and docs** — always appreciated.
-- **Bug reports & ideas** — open an issue using the templates.
+Assignments live in `src/library/assignments.ts`. You can edit that file, or open an issue with the “Assignment” form and we’ll add it.
 
-## Ground rules
+A good assignment:
 
-- Preserve **neutral, observational** documentary language.
-- Prompt content must **not** assume anything about a place or its people —
-  identity, wealth, danger, politics, urban/rural, or informality.
-- Keep the interface calm and focused: no ads, no manipulative engagement
-  mechanics, no dashboards.
+- can be shot by someone standing in that kind of place, in the time given;
+- says what to photograph, not how to feel about it;
+- lists shots that are different from each other, so the set works as a small sequence;
+- gives one piece of advice about light, position, timing or people;
+- assumes nothing about who lives there, how much money they have or whether the place is safe.
 
-## Prompt contributions
+Read it aloud. If you wouldn’t say it to a photographer standing next to you, rewrite it.
 
-The engine is **compositional** — variety comes from combining parts, not from
-long lists of complete sentences.
+The tests check that every assignment is complete and that at least five fit each choice of place, time and people.
 
-- Add entries to a bank in `src/engine/vocabulary.ts`, or add a new bank plus a
-  template in `src/engine/templates.ts` that uses it.
-- Keep templates grammatically compatible with their slots and the optional
-  location opener.
-- **Do not** add repetitive, complete pre-written prompts.
+## Code
 
-See [docs/PROMPT_ENGINE.md](docs/PROMPT_ENGINE.md) for details.
+1. Make a branch.
+2. Run `npm install`.
+3. Make the change and add a test if it can break.
+4. Run `npm test` and `npm run build`.
+5. Try it on a phone-sized screen, by keyboard and offline.
+6. Open a pull request.
 
-## Development workflow
+## Licences
 
-1. Fork and create a focused branch.
-2. `npm install`
-3. Make your change.
-4. `npm test` and `npm run build` must pass. Add or update tests.
-5. Consider **accessibility** and **offline** implications; note them in your PR.
-6. Open a pull request using the template.
+Code you contribute is under the MIT License. Assignments are under CC BY 4.0.
 
-## Licensing of contributions
-
-By contributing **code** you agree it is licensed under the MIT License. By
-contributing **prompt content** (vocabulary, templates, guidance) you agree it is
-licensed under CC BY 4.0. See `LICENSE` and `LICENSE-CONTENT`.
-
-Please also follow our [Code of Conduct](CODE_OF_CONDUCT.md).
+Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).

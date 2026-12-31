@@ -1,0 +1,26 @@
+name: Assignment
+description: Suggest a new photo assignment
+labels: [assignment]
+body:
+  - type: input
+    id: title
+    attributes: {label: Title, placeholder: Hands at work}
+    validations: {required: true}
+  - type: input
+    id: place
+    attributes: {label: Where can it be shot?, placeholder: 'Market, street, anywhere'}
+    validations: {required: true}
+  - type: input
+    id: time
+    attributes: {label: How long does it take?, placeholder: 30 minutes}
+  - type: textarea
+    id: text
+    attributes: {label: The assignment, description: One to three sentences.}
+    validations: {required: true}
+  - type: textarea
+    id: shots
+    attributes: {label: Shots, description: 'Three or more, one on each line.'}
+    validations: {required: true}
+  - type: textarea
+    id: tip
+    attributes: {label: How to get it, description: 'One piece of advice about light, position, timing or people.'}

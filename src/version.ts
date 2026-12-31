@@ -1,3 +1,3 @@
-/** Central version constants used by backups, the manifest, and the UI. */
-export const APP_VERSION = '1.0.0';
-export const BACKUP_FORMAT_VERSION = 1;
+export const APP_VERSION = '2.0.0';
+/** 1 = PhotoCue 1.x (prompts inside stories). 2 = assignments with shots and photos. */
+export const BACKUP_VERSION = 2;

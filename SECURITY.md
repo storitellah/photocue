@@ -25,11 +25,11 @@ deliberately kept that way:
 - **Input handling:** all user-entered text (locations, notes, titles, tags) is
   sanitised on store and HTML-escaped on render through single choke points in
   `src/util/sanitize.ts`. The app renders text, never user-supplied HTML.
-- **Backup imports:** imported files are size-limited (2 MB), structurally
+- **Backup imports:** imported files are structurally
   validated, sanitised, and never executed. Fields are type-checked; unknown or
   unsafe values are dropped. A summary is shown before import.
 - **Permissions:** geolocation is requested only when the user activates the
-  feature, and only approximate location is used; coordinates are never stored.
+  feature. The position is rounded to about 11 km and stays on the device.
 - **Dependencies:** pinned in `package-lock.json`, audited in CI
   (`npm audit --omit=dev`), and watched by Dependabot.
 - **Headers:** additional security headers are applied where the host supports
