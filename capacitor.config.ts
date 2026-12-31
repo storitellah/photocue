@@ -10,28 +10,27 @@ const config: CapacitorConfig = {
   appId: 'com.storitellah.photocue',
   appName: 'PhotoCue',
   webDir: 'dist',
-  backgroundColor: '#F4F0E7',
+  backgroundColor: '#F35B35',
   android: {
-    backgroundColor: '#F4F0E7',
+    backgroundColor: '#F35B35',
   },
   ios: {
-    backgroundColor: '#F4F0E7',
+    backgroundColor: '#F35B35',
     contentInset: 'always',
   },
   plugins: {
     SplashScreen: {
-      backgroundColor: '#F4F0E7',
+      backgroundColor: '#F35B35',
       showSpinner: false,
       androidScaleType: 'CENTER_CROP',
       splashFullScreen: true,
       splashImmersive: false,
     },
     StatusBar: {
-      backgroundColor: '#F4F0E7',
+      backgroundColor: '#F35B35',
       style: 'LIGHT',
       overlaysWebView: false,
     },
-    Haptics: {},
   },
 };
 

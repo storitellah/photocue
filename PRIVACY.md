@@ -1,51 +1,31 @@
-# Privacy policy
+# Privacy
 
-PhotoCue is built to keep your work yours.
+PhotoCue has no account, no server, no advertising and no analytics.
 
-## What we do not do
+## What is stored
 
-- No account, sign-up, or email address is required.
-- No advertising, no advertising trackers, no third-party analytics by default.
-- We do not sell or share your data — there is no server to send it to.
+Everything is stored in your browser, on your device:
 
-## What is stored, and where
+- your stories, assignments and notes;
+- small copies of the pictures you add (the originals aren’t changed);
+- your settings, and the city or position you chose for light times;
+- the names you type in Group;
+- a list of the last 150 assignments shown, so they don’t repeat.
 
-Everything is stored **locally on your device**:
-
-- **Stories, saved prompts, field notes, and optional thumbnails** — in your
-  browser's IndexedDB.
-- **Preferences and your last entered location** — in `localStorage`.
-- **Prompt history** (used to keep prompts fresh) — in IndexedDB.
-- **An anonymous installation seed** — a random value that varies your prompt
-  sequence. It never leaves your device and is excluded from any backup you
-  choose to *share*.
-
-Optional photo thumbnails are stored locally and are only included if you
-explicitly export or share a story.
+Clearing the browser’s data deletes all of it. Save a backup in Settings if you want to keep it.
 
 ## Location
 
-- PhotoCue works fully without any location.
-- If you use **Use My Location**, we ask for permission only at that moment and
-  only after showing what will happen.
-- We request an **approximate** location and use it only to derive a neutral
-  label. **Exact coordinates are never stored or transmitted.**
-- You can clear your saved location, or turn off remembering it, in **Settings**.
+PhotoCue works without your location. If you tap “Use my location”, your browser asks for permission. The position is rounded to a tenth of a degree, about 11 km, and saved on your device to work out sunrise and sunset. It isn’t sent anywhere. “Forget it” in Settings removes it.
 
-## Analytics
+## Sharing and backups
 
-If analytics are ever enabled, they are **off by default**, opt-in, aggregated,
-and contain no personal data or third parties.
+Nothing leaves your device unless you share it or save a file. A backup contains your stories, assignments, notes and pictures, and isn’t encrypted. It doesn’t contain your location or Group names.
 
-## Your controls (Settings → Your data)
+## Deleting
 
-- **Export backup** — download a versioned JSON file (shareable version strips
-  the installation seed).
-- **Import backup** — review a summary before anything is imported.
-- **Clear saved location** — remove location data only.
-- **Delete all data** — permanently erase everything PhotoCue stored on the
-  device.
+“Delete everything” in Settings removes all of it from the device.
 
-## Contact
+## Questions
 
-Questions or concerns: open an issue on the project's GitHub repository.
+Open an issue on [GitHub](https://github.com/storitellah/photocue/issues).

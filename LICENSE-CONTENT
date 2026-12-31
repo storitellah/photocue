@@ -1,10 +1,8 @@
-PhotoCue Prompt Library — Content License
+PhotoCue Assignments — Content License
 =========================================
 
-The original PhotoCue prompt library — the vocabulary banks
-(src/engine/vocabulary.ts), the sentence templates (src/engine/templates.ts),
-the place-type orientations, context-tag lenses, story-stage text, and the
-demo story content — is licensed under the
+The PhotoCue assignments and rules (src/library/assignments.ts) are licensed
+under the
 
     Creative Commons Attribution 4.0 International License (CC BY 4.0)
 

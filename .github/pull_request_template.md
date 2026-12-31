@@ -6,7 +6,7 @@
 
 - [ ] Bug fix
 - [ ] Feature
-- [ ] Prompt vocabulary / template
+- [ ] Assignment
 - [ ] Translation
 - [ ] Documentation
 - [ ] Other
@@ -23,7 +23,7 @@
 
 <!-- Any effect on keyboard/screen-reader support, local-only data, or offline behaviour? -->
 
-## Prompt content checklist (if applicable)
+## Assignments (if applicable)
 
-- [ ] Adds modular vocabulary/templates, not complete pre-written prompts
-- [ ] Language stays neutral and observational (no assumptions about places/people)
+- [ ] Can be shot in that place, in the time given
+- [ ] Assumes nothing about the people or the place

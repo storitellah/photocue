@@ -3,6 +3,37 @@
 All notable changes to PhotoCue are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.0] - 2026-12-31
+
+### Changed
+
+- Assignments are now written by hand. The old engine joined random phrases and often produced titles and sentences that made no sense.
+- You choose the place, the time you have and whether to include people. Every assignment that comes up fits those choices.
+- The app is redesigned for one-handed use on a phone and has a two-column layout on larger screens.
+- Workshop mode is now Group. It gives everyone a different assignment.
+
+### Added
+
+- 115 assignments with shot lists, for 13 kinds of place.
+- Shooting view: tick off shots, add a picture to each, write notes, see the time left.
+- Sunrise, sunset and low sun times worked out on the device, with exposure settings to start from.
+- Stories show which kinds of picture are missing. They save as a PDF or a contact sheet.
+- Backups include pictures.
+
+### Fixed
+
+- “Use My Location” only typed the words “My approximate location”. It now sets the light times.
+- The home screen icon was an SVG, which iPhones ignore. It is now a PNG.
+
+### Removed
+
+- The random prompt engine, story path editor, high-contrast setting, and text, Markdown and image export of single prompts.
+
+### Moving from 1.x
+
+- Stories, prompts, notes and status carry over the first time 2.0 opens. Version 1 can’t open the data after that.
+- Backups from 1.x can still be restored.
+
 ## [1.0.0] — 2026-08-07
 
 ### Added
