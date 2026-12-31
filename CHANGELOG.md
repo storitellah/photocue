@@ -9,6 +9,7 @@ All notable changes to PhotoCue are documented here. This project adheres to
 
 - Assignments are now written by hand. The old engine joined random phrases and often produced titles and sentences that made no sense.
 - You choose the place, the time you have and whether to include people. Every assignment that comes up fits those choices.
+- The spinner is the main button, in the middle of the screen. Tap it for an assignment, and again for another.
 - The app is redesigned for one-handed use on a phone and has a two-column layout on larger screens.
 - Workshop mode is now Group. It gives everyone a different assignment.
 

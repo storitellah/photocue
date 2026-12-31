@@ -23,6 +23,7 @@ export class App {
   private urls = new Map<string, string>();
   private tick = 0;
   private turns = 0;
+  private spinning = false;
   private updating = false;
   private drawn = 0;
 
@@ -139,22 +140,23 @@ export class App {
       gap = null;
     }
     const cur = read<{ id: string; rule?: string } | null>('pc-current', null);
-    const x = (cur && byId(cur.id)) || this.next(gap?.role);
+    const x = cur ? byId(cur.id) : undefined;
     const rule = cur?.rule;
     const busy = await activeJob();
     const sel = (key: string, label: string, opts: { id: string | number; label: string }[], v: unknown) =>
       `<label class="pick"><span class="sr">${label}</span><select data-pref="${key}">${opts.map((o) => `<option value="${o.id}"${o.id === v ? ' selected' : ''}>${h(o.label)}</option>`).join('')}</select></label>`;
     return `${busy ? `<a class="busy" href="#/job/${h(busy.id)}">You’re in the middle of <b>${h(busy.title)}</b>. Go back to it</a>` : ''}
-    <div class="split">
+    <div class="${x ? 'split' : 'ready'}">
       <article class="panel">
         <div class="picks">${sel('place', 'Place', PLACES, p.place)}${sel('minutes', 'Time you have', TIMES.map((t) => ({ id: t.id, label: t.short })), p.minutes)}${sel('who', 'People', [{ id: 'any', label: 'Any subject' }, { id: 'p', label: 'With people' }, { id: 'n', label: 'No people' }], p.who)}</div>
         ${gap && story ? `<p class="gap">For <b>${h(story.title)}</b>: ${h(roleLabel(gap.role).toLowerCase())} <button class="link" data-do="ungap">Stop looking for this</button></p>` : ''}
-        <div class="say" aria-live="polite">${this.words(x, rule, p.minutes)}</div>
-        <div class="bar"><button class="again" data-do="another"><i style="--t:${this.turns}">${APERTURE}</i><span>Another</span></button><button class="btn go" data-do="start">Start</button></div>
+        <div class="stage"><button class="spin" data-do="another" aria-label="${x ? 'Spin for another assignment' : 'Spin for an assignment'}"><i style="--t:${this.turns}">${APERTURE}</i><span>Spin</span></button>
+        <div class="say" aria-live="polite">${x ? this.words(x, rule, p.minutes) : '<h1>Tap to spin</h1><p class="lead">You’ll get something to photograph and the shots to make.</p>'}</div></div>
+        ${x ? `<div class="bar"><button class="btn line" data-do="keep">Save</button><button class="btn go" data-do="start">Start</button></div>` : this.credit()}
       </article>
-      <section class="sheet">${this.sheet(x)}
-        <div class="row"><button class="btn line" data-do="keep">Save for later</button><button class="btn line" data-do="share">Share</button></div>
-        ${this.credit()}</section>
+      ${x ? `<section class="sheet">${this.sheet(x)}
+        <div class="row"><button class="btn line" data-do="share">Share</button></div>
+        ${this.credit()}</section>` : ''}
     </div>`;
   }
 
@@ -200,22 +202,23 @@ export class App {
   }
 
   private another(): void {
+    if (this.spinning) return;
     this.next(this.gap()?.role);
     this.turns++;
     navigator.vibrate?.(8);
-    const p = $('.panel');
-    if (!p) return;
-    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const i = $('.again i');
-    i?.style.setProperty('--t', String(this.turns));
-    if (still) return void this.draw();
-    p.classList.add('shut');
-    setTimeout(async () => {
-      const y = scrollY;
+    const done = async () => {
+      this.spinning = false;
+      if (this.route()[0]) return; // went to another screen while it was turning
       await this.draw();
-      scrollTo(0, y > 200 ? 0 : y);
-      $<HTMLButtonElement>('.again')?.focus({ preventScroll: true });
-    }, 110);
+      scrollTo(0, 0);
+      $<HTMLButtonElement>('.spin')?.focus({ preventScroll: true });
+    };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return void done();
+    this.spinning = true;
+    scrollTo(0, 0);
+    $('.panel')?.classList.add('turning');
+    $('.spin i')?.style.setProperty('--t', String(this.turns));
+    setTimeout(() => void done(), 750);
   }
 
   private current(): { x: Assignment; rule?: string } | null {
@@ -445,7 +448,6 @@ export class App {
         const j = this.takeCurrent();
         if (!j) return;
         await putJob(j);
-        this.next();
         await this.draw(true);
         return toast(`Saved “${j.title}”. It’s in Stories.`);
       }
@@ -564,7 +566,7 @@ export class App {
         setPrefs({ [d.pref]: v } as Partial<Prefs>);
         this.look();
         if (['place', 'minutes', 'who'].includes(d.pref)) {
-          this.next(this.gap()?.role);
+          if (this.current()) this.next(this.gap()?.role);
           await this.draw();
           $<HTMLSelectElement>(`select[data-pref="${d.pref}"]`)?.focus({ preventScroll: true });
         }

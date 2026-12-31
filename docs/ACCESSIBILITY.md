@@ -2,7 +2,7 @@
 
 PhotoCue aims for WCAG 2.2 AA.
 
-- Everything works by keyboard. The space bar gives another assignment when nothing else has focus.
+- Everything works by keyboard. The space bar spins when nothing else has focus.
 - New assignments are announced to screen readers.
 - Text has three sizes, and pages fit a 320 px screen at the largest.
 - Main buttons are at least 44 px high.

@@ -4,11 +4,12 @@
 
 # PhotoCue
 
-Photo assignments you can shoot now. Say where you are, how long you have and whether you want people in the pictures, and PhotoCue gives you an assignment with a shot list.
+Photo assignments you can shoot now. Say where you are, how long you have and whether you want people in the pictures, then tap the spinner to get an assignment with a shot list.
 
 Open it at [photocue.pages.dev](https://photocue.pages.dev). It installs on phones and computers, works offline and needs no account.
 
 <p>
+  <img src="docs/images/spinner.png" width="240" alt="The spinner, with the words Tap to spin" />
   <img src="docs/images/assignment.png" width="240" alt="An assignment called Ask one stranger, with four shots to make" />
   <img src="docs/images/shooting.png" width="240" alt="The same assignment while shooting, with two shots ticked" />
   <img src="docs/images/story.png" width="240" alt="A story laid out as ten kinds of picture, with one done" />
