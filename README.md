@@ -1,32 +1,53 @@
 <p align="center">
-  <img src="assets/logo/logo-stacked.svg" alt="PhotoCue by Storitellah" width="220" />
+  <a href="https://photocue.pages.dev"><img src="docs/images/photocue.gif" width="100%" alt="PhotoCue on a phone: tap the spinner, get the assignment Ask one stranger, tick off its four shots and finish" /></a>
 </p>
 
-# PhotoCue
+<h3 align="center"><a href="https://photocue.pages.dev">Open PhotoCue and spin</a></h3>
 
-Photo assignments you can shoot now. Say where you are, how long you have and whether you want people in the pictures, then tap the spinner to get an assignment with a shot list.
+<p align="center">Free. No account. Works offline.</p>
 
-Open it at [photocue.pages.dev](https://photocue.pages.dev). It installs on phones and computers, works offline and needs no account.
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="docs/images/spin.png" alt="The spinner, with the words Tap to spin" /><br /><b>1. Spin</b></td>
+    <td align="center" width="33%"><img src="docs/images/shoot.png" alt="A shot list with two of four shots ticked and 21 minutes left" /><br /><b>2. Shoot</b></td>
+    <td align="center" width="33%"><img src="docs/images/pdf.png" alt="The same shot list as a printed page with boxes to tick and lines for notes" /><br /><b>3. Save as PDF</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/story.png" alt="A story laid out as kinds of picture, with the person done and the others still to find" /><br /><b>Build a story</b></td>
+    <td align="center"><img src="docs/images/group.png" alt="A list of names, each with a different assignment" /><br /><b>Run a workshop</b></td>
+    <td align="center"><img src="docs/images/light.png" alt="Sunrise and sunset in Nairobi on a bar, with camera settings, in dark mode" /><br /><b>Check the light</b></td>
+  </tr>
+</table>
 
-<p>
-  <img src="docs/images/spinner.png" width="240" alt="The spinner, with the words Tap to spin" />
-  <img src="docs/images/assignment.png" width="240" alt="An assignment called Ask one stranger, with four shots to make" />
-  <img src="docs/images/shooting.png" width="240" alt="The same assignment while shooting, with two shots ticked" />
-  <img src="docs/images/story.png" width="240" alt="A story laid out as ten kinds of picture, with one done" />
-</p>
+### Tap to open
 
-## What it does
+<details>
+<summary><b>See an assignment</b></summary>
 
-- **Assignments.** 115 of them, written by hand, for 13 kinds of place. Each has three or more shots and advice on how to get them. Nothing repeats until you’ve seen everything that fits.
-- **Shooting.** Start an assignment to tick off shots, add a picture to each one, write notes and see how much time is left. Save the shots as a PDF to print or send.
-- **Light.** Sunrise, sunset and low sun for your city or position, worked out on the device, with camera settings to start from.
-- **Stories.** Collect assignments into a story and see which of ten kinds of picture are still missing. Save it as a PDF or a contact sheet.
-- **Groups.** Paste in names for a class, workshop or photo walk. Everyone gets a different assignment, one page each in the PDF.
-- **Permission reminders** for people, schools, clinics, workplaces and places of worship. You can turn them off.
+> **Ask one stranger**
+> Introduce yourself to someone you don’t know and ask to make their portrait. Ask one question and listen to the answer.
+>
+> - [ ] Them, looking at you
+> - [ ] Them, answering the question
+> - [ ] Something they carry or wear
+> - [ ] Them and the place
 
-## Development
+There are 115, for 13 kinds of place. [Write one](CONTRIBUTING.md).
 
-You need Node 20 or newer.
+</details>
+
+<details>
+<summary><b>Install it on your phone</b></summary>
+
+| iPhone | Android |
+| --- | --- |
+| Open [PhotoCue](https://photocue.pages.dev) in Safari | Open [PhotoCue](https://photocue.pages.dev) in Chrome |
+| **Share**, then **Add to Home Screen** | **Install app** |
+
+</details>
+
+<details>
+<summary><b>Run the code</b></summary>
 
 ```bash
 npm install
@@ -35,24 +56,22 @@ npm test
 npm run build
 ```
 
-To host it in a subfolder, set the base path: `BASE_PATH=/photocue/ npm run build`.
+Needs Node 20 or newer. For a subfolder: `BASE_PATH=/photocue/ npm run build`.
 
-`python3 scripts/make-assets.py` makes the icons and PDF fonts. `node scripts/generate-logo.mjs` makes the logo files.
+[How the code is laid out](docs/ARCHITECTURE.md) · [Accessibility](docs/ACCESSIBILITY.md) · [Changes](CHANGELOG.md)
 
-Android and iOS builds use Capacitor. Run `npm run build` first, then `npm run android` or `npm run ios`.
+</details>
 
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the code is laid out.
+<details>
+<summary><b>Privacy and licence</b></summary>
 
-## Contributing
+Your stories, notes and pictures stay in your browser. [Privacy](PRIVACY.md)
 
-New assignments are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to write one.
+Code: [MIT](LICENSE). Assignments: [CC BY 4.0](LICENSE-CONTENT).
 
-## Privacy
+</details>
 
-Everything you make stays in your browser. See [PRIVACY.md](PRIVACY.md).
-
-## License
-
-The code is under the [MIT License](LICENSE). The assignments are under [CC BY 4.0](LICENSE-CONTENT).
-
-Made by [Brian Otieno](https://storitellah.com). You can [leave a tip on Ko-fi](https://ko-fi.com/kiberastories).
+<p align="center">
+  <br />
+  Made by <a href="https://storitellah.com">Brian Otieno</a> · <a href="https://ko-fi.com/kiberastories">Tip on Ko-fi</a>
+</p>
