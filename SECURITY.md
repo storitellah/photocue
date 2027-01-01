@@ -33,7 +33,7 @@ deliberately kept that way:
 - **Dependencies:** pinned in `package-lock.json`, audited in CI
   (`npm audit --omit=dev`), and watched by Dependabot.
 - **Headers:** additional security headers are applied where the host supports
-  them (see the Pages workflow / docs).
+  them.
 
 ## Handling of user content
 

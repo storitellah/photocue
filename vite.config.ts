@@ -6,8 +6,8 @@ import { VitePWA } from 'vite-plugin-pwa';
  *
  * Static-first and host-agnostic. The public base path is driven by the
  * `BASE_PATH` env var and defaults to `/` — correct for root-served hosts such
- * as Cloudflare Pages, Netlify, and local dev. GitHub Pages serves from the
- * `/photocue/` sub-path, so its workflow sets `BASE_PATH=/photocue/`. The PWA
+ * as Cloudflare Pages, Netlify, and local dev. To host it in a sub-folder, set
+ * `BASE_PATH` to that folder, for example `BASE_PATH=/photocue/`. The PWA
  * plugin generates the service worker (offline caching + navigation fallback)
  * and the web manifest with the full icon set.
  */
