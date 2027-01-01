@@ -18,7 +18,7 @@ Open it at [photocue.pages.dev](https://photocue.pages.dev). It installs on phon
 ## What it does
 
 - **Assignments.** 115 of them, written by hand, for 13 kinds of place. Each has three or more shots and advice on how to get them. Nothing repeats until you’ve seen everything that fits.
-- **Shooting.** Start an assignment to tick off shots, add a picture to each one, write notes and see how much time is left.
+- **Shooting.** Start an assignment to tick off shots, add a picture to each one, write notes and see how much time is left. Save the shots as a PDF to print or send.
 - **Light.** Sunrise, sunset and low sun for your city or position, worked out on the device, with camera settings to start from.
 - **Stories.** Collect assignments into a story and see which of ten kinds of picture are still missing. Save it as a PDF or a contact sheet.
 - **Groups.** Paste in names for a class, workshop or photo walk. Everyone gets a different assignment, one page each in the PDF.

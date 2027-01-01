@@ -1,6 +1,6 @@
 {
   "name": "photocue",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "description": "Photo assignments you can shoot now, with a shot list for where you are, how long you have and the light.",

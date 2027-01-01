@@ -1,6 +1,6 @@
 import type { jsPDF as Doc } from 'jspdf';
 import type { Assignment } from '../library/types';
-import { ROLES, roleLabel } from '../library/types';
+import { ROLES, roleLabel, timeLabel } from '../library/types';
 import { askNote, needsLight } from '../library/pick';
 import type { Job, Story } from '../types';
 import { getPhoto } from '../store/db';
@@ -54,6 +54,13 @@ class Page {
     this.doc.setLineWidth(1);
     this.doc.rect(M, this.y, 10, 10, done ? 'FD' : 'S');
     this.text(s, size, { x: M + 20, after: 4 });
+  }
+  /** Lines to write on, down to the foot of the page. */
+  lines(): void {
+    this.room(120);
+    this.text('Notes', 12, { bold: true, after: 10 });
+    this.doc.setLineWidth(0.5);
+    for (this.y += 14; this.y < H - M - 16; this.y += 26) this.doc.line(M, this.y, W - M, this.y);
   }
 }
 
@@ -115,6 +122,40 @@ export async function storyPdf(s: Story, jobs: Job[]): Promise<Blob> {
   return doc.output('blob');
 }
 
+/** One assignment: its shots to tick, or what was ticked, photographed and noted so far. */
+export async function shotsPdf(j: Pick<Job, 'title' | 'text' | 'tip' | 'rule' | 'shots' | 'notes' | 'minutes'>, note: string): Promise<Blob> {
+  const doc = await open();
+  const p = new Page(doc);
+  p.text(j.title, 40, { bold: true, after: 10 });
+  p.text(j.text, 16, { after: 10 });
+  if (j.rule) p.text(j.rule, 14, { bold: true, after: 10 });
+  p.text(`Takes about ${timeLabel(j.minutes)}.`, 12, { after: 18 });
+  for (const s of j.shots) {
+    const b = s.photo ? await getPhoto(s.photo) : undefined;
+    if (!b) {
+      p.box(s.done, s.text, 14);
+      continue;
+    }
+    const url = await toDataUrl(b);
+    const i = doc.getImageProperties(url);
+    const k = Math.min((W - 2 * M - 20) / i.width, 230 / i.height);
+    p.room(i.height * k + 44); // keep the shot and its picture on one page
+    p.box(s.done, s.text, 14);
+    doc.addImage(url, 'JPEG', M + 20, p.y, i.width * k, i.height * k);
+    p.y += i.height * k + 16;
+  }
+  p.y += 10;
+  p.text(j.tip, 12, { after: 8 });
+  p.text(note, 12, { after: 18 });
+  if (j.notes) {
+    p.room(50);
+    p.text('Notes', 12, { bold: true, after: 4 });
+    p.text(j.notes, 12);
+  } else p.lines();
+  credit(doc);
+  return doc.output('blob');
+}
+
 /** One page for each person, with boxes to tick and lines to write on. */
 export async function groupPdf(people: { name: string; x: Assignment }[], place: string, time: string): Promise<Blob> {
   const doc = await open();
@@ -129,9 +170,7 @@ export async function groupPdf(people: { name: string; x: Assignment }[], place:
     p.y += 10;
     p.text([x.tip, needsLight(x)].filter(Boolean).join(' '), 12, { after: 8 });
     p.text(askNote(x), 12, { after: 18 });
-    p.text('Notes', 12, { bold: true, after: 10 });
-    doc.setLineWidth(0.5);
-    for (p.y += 14; p.y < H - M - 16; p.y += 26) doc.line(M, p.y, W - M, p.y);
+    p.lines();
   });
   credit(doc);
   return doc.output('blob');

@@ -34,6 +34,10 @@ export class App {
       <main id="main" tabindex="-1"></main><div id="toast" role="status"></div>`;
     root.addEventListener('click', (e) => void this.click(e));
     root.addEventListener('change', (e) => void this.change(e));
+    // Long text is saved as it is typed, so closing the page mid-note loses nothing.
+    root.addEventListener('input', (e) => {
+      if ((e.target as HTMLElement).matches('[data-notes], textarea[data-storyfield]')) void this.change(e);
+    });
     addEventListener('hashchange', () => void this.draw(true));
     addEventListener('keydown', (e) => {
       if (e.code !== 'Space' || this.route()[0] !== '' || (e.target as HTMLElement).closest('a,button,input,select,textarea,summary,dialog')) return;
@@ -172,6 +176,7 @@ export class App {
   private sheet(x: Assignment): string {
     const note = prefs().askNotes ? askNote(x) : '';
     return `<h2>Shots</h2><ol class="shots plain">${x.shots.map((s) => `<li><span class="num"></span><span>${h(s)}</span></li>`).join('')}</ol>
+      <div class="row under"><button class="btn line" data-do="shotspdf">Save shots as PDF</button></div>
       <h2>How to get it</h2><p>${h(x.tip)}</p>
       ${note ? `<h2>${x.who === 'n' ? 'Permission' : 'People'}</h2><p>${h(note)}</p>` : ''}${this.light(x.place)}`;
   }
@@ -269,6 +274,7 @@ export class App {
           <label class="tick"><input type="checkbox" data-shot="${i}"${s.done ? ' checked' : ''}><span class="num"></span><span>${h(s.text)}</span></label>
           <label class="add" title="Add a picture">${s.photo ? '' : ICON.camera}<span class="sr">${s.photo ? 'Replace' : 'Add'} the picture for shot ${i + 1}</span><input type="file" accept="image/*" data-file="${i}">${s.photo ? `<img data-photo="${h(s.photo)}" alt="Picture for shot ${i + 1}">` : ''}</label>
           ${s.photo ? `<button class="link unphoto" data-do="unphoto" data-i="${i}">Remove picture</button>` : ''}</li>`).join('')}</ol>
+        <div class="row under"><button class="btn line" data-do="shotspdf">Save shots as PDF</button></div>
         <label class="field"><span>Notes</span><textarea data-notes rows="4" maxlength="4000" placeholder="Names, places, what was said">${h(j.notes)}</textarea></label>
         ${j.tip ? `<h2>How to get it</h2><p>${h(j.tip)}</p>` : ''}
         ${note ? `<h2>${j.who === 'n' ? 'Permission' : 'People'}</h2><p>${h(note)}</p>` : ''}
@@ -407,9 +413,17 @@ export class App {
 
   // ------------------------------------------------------------ Events
 
-  private async withJob(f: (j: Job) => Promise<void> | void): Promise<void> {
-    const j = await getJob($('[data-job]')?.dataset.job ?? '');
-    if (j) await f(j);
+  private line: Promise<unknown> = Promise.resolve();
+
+  /** Changes to a job run one after another, so notes typed just before a tap are saved before the tap is handled. */
+  private withJob(f: (j: Job) => Promise<void> | void): Promise<void> {
+    const id = $('[data-job]')?.dataset.job ?? '';
+    const turn = this.line.then(async () => {
+      const j = await getJob(id);
+      if (j) await f(j);
+    });
+    this.line = turn.catch(() => undefined);
+    return turn;
   }
 
   private async click(e: Event): Promise<void> {
@@ -454,6 +468,17 @@ export class App {
       case 'share': {
         const c = this.current();
         return c ? share(c.x.title, this.jobText({ ...c.x, rule: c.rule })) : undefined;
+      }
+      case 'shotspdf': {
+        const open = $('[data-job]')?.dataset.job;
+        await this.line;
+        const c = this.current();
+        const j = open ? await getJob(open) : c ? jobFrom(c.x, { rule: c.rule }) : undefined;
+        if (!j) return;
+        toast('Making the PDF…');
+        const light = needsLight(byId(j.aid) ?? {});
+        const { shotsPdf } = await import('../out/pdf');
+        return giveFile(`${slug(j.title)}.pdf`, await shotsPdf({ ...j, tip: [j.tip, light].filter(Boolean).join(' ') }, prefs().askNotes ? askNote(j) : ''));
       }
       case 'sharejob': return this.withJob((j) => share(j.title, this.jobText(j)));
       case 'startjob': return this.withJob(async (j) => { await startJob(j); await this.draw(true); });

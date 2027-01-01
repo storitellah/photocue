@@ -3,6 +3,16 @@
 All notable changes to PhotoCue are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] - 2027-01-01
+
+### Added
+
+- “Save shots as PDF” under every shot list. Before you start, it gives you boxes to tick and lines for notes. After that, it includes your ticks, pictures and notes.
+
+### Fixed
+
+- Notes are saved as you type, so nothing is lost if you close the page or tap Finish straight away.
+
 ## [2.0.0] - 2026-12-31
 
 ### Changed
